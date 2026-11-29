@@ -312,6 +312,14 @@ class VWSuite(
             bordercolor=t["bg_surface"],
             relief="flat",
         )
+        style.configure(
+            "Horizontal.TScrollbar",
+            background=t["bg_subtle"],
+            troughcolor=t["bg_surface"],
+            arrowcolor=t["fg_muted"],
+            bordercolor=t["bg_surface"],
+            relief="flat",
+        )
 
     def _create_menu(self):
         menubar = tk.Menu(self.root)
@@ -906,15 +914,24 @@ class VWSuite(
         self.activity_tree.heading("accion", text="Proceso", anchor=tk.W)
         self.activity_tree.heading("detalle", text="Detalle", anchor=tk.W)
 
-        self.activity_tree.column("estado", width=90, minwidth=80, anchor=tk.W, stretch=False)
-        self.activity_tree.column("video", width=480, minwidth=300, anchor=tk.W, stretch=True)
-        self.activity_tree.column("accion", width=140, minwidth=115, anchor=tk.W, stretch=False)
-        self.activity_tree.column("detalle", width=250, minwidth=180, anchor=tk.W, stretch=True)
+        self._activity_col_base_widths = {
+            "estado": 80,
+            "video": 120,
+            "accion": 100,
+            "detalle": 120,
+        }
+        self._activity_col_natural_widths = dict(self._activity_col_base_widths)
+
+        self.activity_tree.column("estado", width=80, minwidth=65, anchor=tk.W, stretch=False)
+        self.activity_tree.column("video", width=120, minwidth=80, anchor=tk.W, stretch=False)
+        self.activity_tree.column("accion", width=100, minwidth=80, anchor=tk.W, stretch=False)
+        self.activity_tree.column("detalle", width=120, minwidth=80, anchor=tk.W, stretch=False)
 
         self._activity_tree_update_dividers = attach_treeview_column_dividers(
             self.activity_tree,
             lambda: get_theme(self.theme_var.get())["border_strong"],
         )
+        self.activity_tree.bind("<Configure>", lambda _e: self._reflow_activity_columns(), add="+")
 
         self._tree_tooltip = None
 
@@ -992,10 +1009,29 @@ class VWSuite(
 
         self.root.bind_class("Toplevel", "<Map>", _al_mapear_toplevel, add="+")
 
-        self.activity_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        log_frame.grid_rowconfigure(0, weight=1)
+        log_frame.grid_columnconfigure(0, weight=1)
+        self.activity_tree.grid(row=0, column=0, sticky="nsew")
         scr = ttk.Scrollbar(log_frame, orient="vertical", command=self.activity_tree.yview, style="Vertical.TScrollbar")
-        scr.pack(side=tk.RIGHT, fill=tk.Y)
-        self.activity_tree.configure(yscrollcommand=scr.set)
+        scr.grid(row=0, column=1, sticky="ns")
+        scr_x = ttk.Scrollbar(log_frame, orient="horizontal", command=self.activity_tree.xview, style="Horizontal.TScrollbar")
+        scr_x.grid(row=1, column=0, sticky="ew")
+        scr_x.grid_remove()
+        self._activity_hscroll = scr_x
+
+        def _on_activity_xscroll(first, last):
+            scr_x.set(first, last)
+            try:
+                if float(first) <= 0.0 and float(last) >= 1.0:
+                    scr_x.grid_remove()
+                else:
+                    scr_x.grid()
+            except Exception:
+                pass
+            if hasattr(self, "_activity_tree_update_dividers") and callable(self._activity_tree_update_dividers):
+                self._activity_tree_update_dividers()
+
+        self.activity_tree.configure(yscrollcommand=scr.set, xscrollcommand=_on_activity_xscroll)
 
         self._views = {
             "cola": view_cola,
@@ -1348,7 +1384,50 @@ class VWSuite(
             self._act_err += 1
 
         self.activity_summary_label.config(text=f"Éxitos: {self._act_ok}  |  Errores: {self._act_err}")
+        self._update_activity_natural_widths(valores)
+        self._reflow_activity_columns()
         self.activity_tree.see(item_id)
+
+    def _update_activity_natural_widths(self, valores):
+        """Grow each column's natural width to fit its longest text."""
+        try:
+            import tkinter.font as tkfont
+            if not hasattr(self, "_activity_measure_font"):
+                self._activity_measure_font = tkfont.Font(family="Segoe UI", size=9)
+            cols = ("estado", "video", "accion", "detalle")
+            for col_name, text in zip(cols, valores):
+                if not text:
+                    continue
+                needed_w = self._activity_measure_font.measure(str(text)) + 24
+                if needed_w > self._activity_col_natural_widths.get(col_name, 0):
+                    self._activity_col_natural_widths[col_name] = needed_w
+        except Exception:
+            pass
+
+    def _reflow_activity_columns(self):
+        """Size each column to its longest content, expanding Detalle to fill space or scrolling if needed."""
+        if not hasattr(self, "activity_tree") or not hasattr(self, "_activity_col_natural_widths"):
+            return
+        try:
+            avail_w = self.activity_tree.winfo_width()
+            nat = self._activity_col_natural_widths
+            fixed_sum = nat["estado"] + nat["video"] + nat["accion"]
+            total_nat = fixed_sum + nat["detalle"]
+
+            target_widths = dict(nat)
+            if avail_w > 1 and total_nat < avail_w:
+                target_widths["detalle"] = max(nat["detalle"], avail_w - fixed_sum)
+
+            changed = False
+            for col_name, target_w in target_widths.items():
+                if int(self.activity_tree.column(col_name, "width")) != int(target_w):
+                    self.activity_tree.column(col_name, width=int(target_w), stretch=False)
+                    changed = True
+
+            if changed and hasattr(self, "_activity_tree_update_dividers") and callable(self._activity_tree_update_dividers):
+                self._activity_tree_update_dividers()
+        except Exception:
+            pass
 
     def _poll_ui_queue(self):
         try:
@@ -1511,6 +1590,9 @@ class VWSuite(
     def _clear_log_and_progress(self, status):
         self.activity_tree.delete(*self.activity_tree.get_children())
         self._activity_items = {}
+        if hasattr(self, "_activity_col_base_widths"):
+            self._activity_col_natural_widths = dict(self._activity_col_base_widths)
+            self._reflow_activity_columns()
         self._act_ok = 0
         self._act_err = 0
         self.activity_summary_label.config(text="Éxitos: 0  |  Errores: 0")

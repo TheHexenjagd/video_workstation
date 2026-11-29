@@ -559,13 +559,25 @@ def attach_treeview_column_dividers(tree, get_color_fn=None):
             h_divider[0].configure(bg=color)
             h_divider[0].place(x=0, y=26, relwidth=1.0)
 
+            total_w = sum(tree.column(c, "width") for c in cols)
+            try:
+                x_first = float(tree.xview()[0])
+            except Exception:
+                x_first = 0.0
+            scroll_x = int(round(x_first * total_w)) if total_w > 0 else 0
+            tree_w = tree.winfo_width()
+
             cum_x = 0
             for i in range(needed):
                 col_name = cols[i]
                 col_w = tree.column(col_name, "width")
                 cum_x += col_w
                 dividers[i].configure(bg=color)
-                dividers[i].place(x=cum_x - 1, y=0, relheight=1.0)
+                x_pos = cum_x - 1 - scroll_x
+                if 0 <= x_pos < tree_w or tree_w <= 1:
+                    dividers[i].place(x=x_pos, y=0, relheight=1.0)
+                else:
+                    dividers[i].place_forget()
         except Exception:
             pass
 
