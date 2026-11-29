@@ -17,6 +17,27 @@ BITMAP_SUB_CODECS = {
     "vplayer",
 }
 
+COMPATIBLE_MP4_VIDEO_CODECS = {
+    "h264",
+    "hevc",
+    "h265",
+    "mpeg4",
+    "mpeg2video",
+    "mpeg1video",
+    "av1",
+    "vp9",
+    "mjpeg",
+}
+
+COMPATIBLE_MP4_AUDIO_CODECS = {
+    "aac",
+    "mp3",
+    "mp2",
+    "ac3",
+    "eac3",
+    "alac",
+}
+
 INCOMPATIBLE_MP4_AUDIO_CODECS = {
     "dca",
     "dts",

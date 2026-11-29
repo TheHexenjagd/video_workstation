@@ -13,6 +13,8 @@ from tkinter import messagebox, ttk
 from video_workstation.config import TOOLS_DIR
 from video_workstation.constants import (
     BITMAP_SUB_CODECS,
+    COMPATIBLE_MP4_AUDIO_CODECS,
+    COMPATIBLE_MP4_VIDEO_CODECS,
     INCOMPATIBLE_MP4_AUDIO_CODECS,
     STRIP_METADATA_ARGS,
 )
@@ -40,6 +42,20 @@ from video_workstation.utils.downloader import download_ffmpeg_tools
 
 def resolve_app_binary(binary_name):
     return resolve_binary_path(binary_name, TOOLS_DIR)
+
+
+def _is_mp4_audio_copy_compatible(codec_name):
+    """Return True if an audio codec can be stream-copied into an MP4 container."""
+    codec = (codec_name or "").lower()
+    if codec in INCOMPATIBLE_MP4_AUDIO_CODECS:
+        return False
+    return not codec or codec in COMPATIBLE_MP4_AUDIO_CODECS
+
+
+def _is_mp4_video_copy_compatible(codec_name):
+    """Return True if a video codec can be stream-copied into an MP4 container."""
+    codec = (codec_name or "").lower()
+    return not codec or codec in COMPATIBLE_MP4_VIDEO_CODECS
 
 
 class MediaProcessorMixin:
@@ -809,73 +825,159 @@ class MediaProcessorMixin:
                             ext_inputs[ext_path] = (next_in_idx, actual_path)
                             next_in_idx += 1
 
-                try:
-                    cmd = [self.ffmpeg_path, "-i", input_file]
-                    for ext_path, (in_idx, actual_path) in sorted(ext_inputs.items(), key=lambda x: x[1][0]):
-                        cmd.extend(["-i", actual_path])
+                def _get_h264_encode_args(stream_pos, use_software=False):
+                    gpu_var = getattr(self, "gpu_acel_var", None)
+                    gpu = gpu_var.get() if gpu_var is not None else "cpu"
+                    gpu_avail = getattr(self, "gpu_availability", {})
+                    if not use_software and gpu in ("nvidia", "intel", "amd") and gpu_avail.get(gpu, False):
+                        preset_var = getattr(self, "preset_var", None)
+                        preset = obtener_preset_valido(preset_var.get() if preset_var else "", gpu)
+                        if gpu == "nvidia":
+                            return [
+                                f"-c:v:{stream_pos}", "h264_nvenc", "-preset", preset,
+                                "-profile:v", "high", "-rc", "vbr", "-cq", "23",
+                                "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M",
+                                "-pix_fmt", "yuv420p",
+                            ]
+                        if gpu == "intel":
+                            return [
+                                f"-c:v:{stream_pos}", "h264_qsv", "-preset", preset,
+                                "-global_quality", "23",
+                                "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M",
+                                "-pix_fmt", "yuv420p",
+                            ]
+                        return [
+                            f"-c:v:{stream_pos}", "h264_amf", "-quality", preset,
+                            "-rc", "vbr_peak", "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M",
+                            "-pix_fmt", "yuv420p",
+                        ]
+                    return [
+                        f"-c:v:{stream_pos}", "libx264", "-preset", "medium",
+                        "-crf", "18", "-pix_fmt", "yuv420p",
+                    ]
 
-                    for s in main_video_streams:
-                        cmd.extend(["-map", f"0:{s['index']}"])
-                        if s.get("codec_name", "").lower() in ("hevc", "h265"):
-                            cmd.extend(["-tag:v", "hvc1"])
+                def _build_remux_cmd(
+                    include_subs=True,
+                    force_reencode_video=False,
+                    force_reencode_audio=False,
+                    use_software_video=False,
+                ):
+                    cmd_args = [self.ffmpeg_path, "-i", input_file]
+                    if include_subs:
+                        for _, (_, actual_path) in sorted(ext_inputs.items(), key=lambda x: x[1][0]):
+                            cmd_args.extend(["-i", actual_path])
 
-                    cmd.extend(["-c:v", "copy"])
+                    for v_pos, s in enumerate(main_video_streams):
+                        cmd_args.extend(["-map", f"0:{s['index']}"])
+                        vcodec = (s.get("codec_name") or "").lower()
+                        if force_reencode_video or not _is_mp4_video_copy_compatible(vcodec):
+                            cmd_args.extend(_get_h264_encode_args(v_pos, use_software=use_software_video))
+                        else:
+                            cmd_args.extend([f"-c:v:{v_pos}", "copy"])
+                            if vcodec in ("hevc", "h265"):
+                                cmd_args.extend([f"-tag:v:{v_pos}", "hvc1"])
+                            elif vcodec == "mpeg4":
+                                cmd_args.extend([f"-tag:v:{v_pos}", "mp4v"])
 
                     for idx_pos, idx in enumerate(audio_indices):
-                        cmd.extend(["-map", f"0:{idx}"])
+                        cmd_args.extend(["-map", f"0:{idx}"])
                         s = next((st for st in info["streams"] if st.get("index") == idx), None)
                         acodec = s.get("codec_name", "").lower() if s else ""
-                        if acodec in INCOMPATIBLE_MP4_AUDIO_CODECS:
-                            cmd.extend([f"-c:a:{idx_pos}", "aac", f"-b:a:{idx_pos}", "320k"])
+                        if force_reencode_audio or not _is_mp4_audio_copy_compatible(acodec):
+                            cmd_args.extend([f"-c:a:{idx_pos}", "aac", f"-b:a:{idx_pos}", "320k"])
                         else:
-                            cmd.extend([f"-c:a:{idx_pos}", "copy"])
+                            cmd_args.extend([f"-c:a:{idx_pos}", "copy"])
 
                     if not audio_indices:
-                        cmd.extend(["-c:a", "copy"])
+                        cmd_args.extend(["-c:a", "copy"])
 
-                    for out_sub_pos, idx in enumerate(sub_incluir):
-                        s = next((st for st in subtitle_streams if st["index"] == idx), None)
-                        if s and s.get("is_external"):
-                            in_idx = ext_inputs[s["external_path"]][0]
-                            cmd.extend(["-map", f"{in_idx}:0"])
-                        else:
-                            cmd.extend(["-map", f"0:{idx}"])
-                        if s and not limpiar_meta:
-                            tags_s = s.get("tags") or {}
-                            lang_s = tags_s.get("language")
-                            if lang_s:
-                                cmd.extend([f"-metadata:s:s:{out_sub_pos}", f"language={lang_s}"])
+                    if include_subs and sub_incluir:
+                        for out_sub_pos, idx in enumerate(sub_incluir):
+                            s = next((st for st in subtitle_streams if st["index"] == idx), None)
+                            if s and s.get("is_external"):
+                                in_idx = ext_inputs[s["external_path"]][0]
+                                cmd_args.extend(["-map", f"{in_idx}:0"])
+                            else:
+                                cmd_args.extend(["-map", f"0:{idx}"])
+                            if s and not limpiar_meta:
+                                tags_s = s.get("tags") or {}
+                                lang_s = tags_s.get("language")
+                                if lang_s:
+                                    cmd_args.extend([f"-metadata:s:s:{out_sub_pos}", f"language={lang_s}"])
+                        cmd_args.extend(["-c:s", "mov_text"])
+                    else:
+                        cmd_args.append("-sn")
 
-                    if sub_incluir:
-                        cmd.extend(["-c:s", "mov_text"])
+                    cmd_args.extend([*meta_args, "-movflags", "+faststart", "-y", str(output_path)])
+                    return cmd_args
 
-                    cmd.extend([*meta_args, "-movflags", "+faststart", "-y", str(output_path)])
+                try:
+                    cmd = _build_remux_cmd(include_subs=bool(sub_incluir))
 
                     self._record_activity("procesando", os.path.basename(input_file), f"Remux ({label})", "Multiplexando pistas...", item_key=f"combo:{output_path}")
                     result = self._run_subprocess_cancellable(cmd)
 
-                    if result.returncode != 0 and sub_incluir:
+                    if result.returncode != 0 and sub_incluir and not self.cancelar_procesamiento:
                         self._log_message("  -> Advertencia: Falló multiplexado de subtítulos en MP4. Reintentando remux sin subtítulos...")
-                        cmd_fallback = [self.ffmpeg_path, "-i", input_file]
-                        for s in main_video_streams:
-                            cmd_fallback.extend(["-map", f"0:{s['index']}"])
-                            if s.get("codec_name", "").lower() in ("hevc", "h265"):
-                                cmd_fallback.extend(["-tag:v", "hvc1"])
-                        cmd_fallback.extend(["-c:v", "copy"])
-                        for idx_pos, idx in enumerate(audio_indices):
-                            cmd_fallback.extend(["-map", f"0:{idx}"])
-                            s = next((st for st in info["streams"] if st.get("index") == idx), None)
-                            acodec = s.get("codec_name", "").lower() if s else ""
-                            if acodec in INCOMPATIBLE_MP4_AUDIO_CODECS:
-                                cmd_fallback.extend([f"-c:a:{idx_pos}", "aac", f"-b:a:{idx_pos}", "320k"])
-                            else:
-                                cmd_fallback.extend([f"-c:a:{idx_pos}", "copy"])
-                        if not audio_indices:
-                            cmd_fallback.extend(["-c:a", "copy"])
-                        cmd_fallback.extend(["-sn", *meta_args, "-movflags", "+faststart", "-y", str(output_path)])
+                        cmd_fallback = _build_remux_cmd(include_subs=False)
                         result = self._run_subprocess_cancellable(cmd_fallback)
                         if result.returncode == 0:
                             sub_incluir = []
+
+                    if result.returncode != 0 and not self.cancelar_procesamiento:
+                        if output_path.exists():
+                            try:
+                                output_path.unlink()
+                            except Exception:
+                                pass
+                        self._log_message("  -> Advertencia: Falló el remux directo a MP4 (parámetros de códec incompatibles). Reintentando recodificando a H.264/AAC...")
+                        self._record_activity(
+                            "procesando",
+                            os.path.basename(input_file),
+                            f"Remux ({label})",
+                            "Recodificando pistas incompatibles a H.264/AAC...",
+                            item_key=f"combo:{output_path}",
+                        )
+                        gpu_var = getattr(self, "gpu_acel_var", None)
+                        gpu = gpu_var.get() if gpu_var is not None else "cpu"
+                        using_hw_enc = gpu in ("nvidia", "intel", "amd") and getattr(self, "gpu_availability", {}).get(gpu, False)
+
+                        cmd_reencode = _build_remux_cmd(
+                            include_subs=bool(sub_incluir),
+                            force_reencode_video=True,
+                            force_reencode_audio=True,
+                        )
+                        result = self._run_subprocess_cancellable(cmd_reencode)
+
+                        if result.returncode != 0 and using_hw_enc and not self.cancelar_procesamiento:
+                            if output_path.exists():
+                                try:
+                                    output_path.unlink()
+                                except Exception:
+                                    pass
+                            cmd_reencode_sw = _build_remux_cmd(
+                                include_subs=bool(sub_incluir),
+                                force_reencode_video=True,
+                                force_reencode_audio=True,
+                                use_software_video=True,
+                            )
+                            result = self._run_subprocess_cancellable(cmd_reencode_sw)
+
+                        if result.returncode != 0 and sub_incluir and not self.cancelar_procesamiento:
+                            if output_path.exists():
+                                try:
+                                    output_path.unlink()
+                                except Exception:
+                                    pass
+                            cmd_reencode_nosub = _build_remux_cmd(
+                                include_subs=False,
+                                force_reencode_video=True,
+                                force_reencode_audio=True,
+                                use_software_video=True,
+                            )
+                            result = self._run_subprocess_cancellable(cmd_reencode_nosub)
+                            if result.returncode == 0:
+                                sub_incluir = []
                 finally:
                     for tf in temp_utf8_files:
                         if tf and os.path.exists(tf):
@@ -1337,7 +1439,7 @@ class MediaProcessorMixin:
 
         if is_mp4 and info and "streams" in info:
             audio_streams = [s for s in info["streams"] if s.get("codec_type") == "audio"]
-            if any(s.get("codec_name", "").lower() in INCOMPATIBLE_MP4_AUDIO_CODECS for s in audio_streams):
+            if any(not _is_mp4_audio_copy_compatible(s.get("codec_name", "")) for s in audio_streams):
                 audio_args = ["-c:a", "aac", "-b:a", "320k"]
             sub_streams = [s for s in info["streams"] if s.get("codec_type") == "subtitle"]
             if sub_streams:
@@ -1503,7 +1605,7 @@ class MediaProcessorMixin:
 
         if is_mp4 and info and "streams" in info:
             audio_streams = [s for s in info["streams"] if s.get("codec_type") == "audio"]
-            if any(s.get("codec_name", "").lower() in INCOMPATIBLE_MP4_AUDIO_CODECS for s in audio_streams):
+            if any(not _is_mp4_audio_copy_compatible(s.get("codec_name", "")) for s in audio_streams):
                 audio_args = ["-c:a", "aac", "-b:a", "320k"]
 
         cmd = [

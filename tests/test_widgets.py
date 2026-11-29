@@ -125,6 +125,7 @@ class TestCenterWindow(unittest.TestCase):
             root.destroy()
 
     def test_exit_application_terminates_ongoing_process(self):
+        import tempfile
         import tkinter as tk
         from unittest.mock import MagicMock, patch
         from video_workstation.ui.app import VWSuite
@@ -133,34 +134,85 @@ class TestCenterWindow(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         try:
-            with patch("video_workstation.ui.app.VWSuite._create_styles"), \
-                 patch("video_workstation.ui.app.VWSuite._create_menu"), \
-                 patch("video_workstation.ui.app.VWSuite._create_ui"), \
-                 patch("video_workstation.ui.app.VWSuite._apply_theme"), \
-                 patch("video_workstation.ui.app.VWSuite._center_window"), \
-                 patch("video_workstation.ui.app.VWSuite._check_ffmpeg_on_startup"), \
-                 patch("video_workstation.ui.app.VWSuite._start_gpu_detection"), \
-                 patch("tkinter.messagebox.askyesno", return_value=True):
-                app = VWSuite()
-                app.procesando = True
-                app.proceso_actual = mock_proc
-                app.lista = MagicMock()
-                app.lista.get.return_value = []
-                app.lista_omitidos = MagicMock()
-                app.lista_omitidos.get.return_value = []
-                app.root = MagicMock()
-                import tempfile
-                with tempfile.NamedTemporaryFile(delete=False) as tf:
-                    temp_file = tf.name
-                app.archivo_salida_actual = temp_file
-                self.assertTrue(os.path.exists(temp_file))
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_cfg = os.path.join(tmpdir, "vw_config.ini")
+                tmp_queue = os.path.join(tmpdir, "vw_queue.ini")
+                with patch("video_workstation.ui.app.CONFIG_FILE", tmp_cfg), \
+                     patch("video_workstation.ui.app.QUEUE_FILE", tmp_queue), \
+                     patch("video_workstation.ui.app.VWSuite._create_styles"), \
+                     patch("video_workstation.ui.app.VWSuite._create_menu"), \
+                     patch("video_workstation.ui.app.VWSuite._create_ui"), \
+                     patch("video_workstation.ui.app.VWSuite._apply_theme"), \
+                     patch("video_workstation.ui.app.VWSuite._center_window"), \
+                     patch("video_workstation.ui.app.VWSuite._check_ffmpeg_on_startup"), \
+                     patch("video_workstation.ui.app.VWSuite._start_gpu_detection"), \
+                     patch("tkinter.messagebox.askyesno", return_value=True):
+                    app = VWSuite()
+                    app.procesando = True
+                    app.proceso_actual = mock_proc
+                    app.lista = MagicMock()
+                    app.lista.get.return_value = []
+                    app.lista_omitidos = MagicMock()
+                    app.lista_omitidos.get.return_value = []
+                    app.root = MagicMock()
+                    with tempfile.NamedTemporaryFile(delete=False) as tf:
+                        temp_file = tf.name
+                    app.archivo_salida_actual = temp_file
+                    self.assertTrue(os.path.exists(temp_file))
 
-                app.exit_application()
-                self.assertTrue(app.cancelar_procesamiento)
-                self.assertFalse(app.procesando)
-                self.assertTrue(mock_proc.kill.called or mock_proc.terminate.called)
-                self.assertFalse(os.path.exists(temp_file))
-                self.assertIsNone(app.archivo_salida_actual)
+                    app.exit_application()
+                    self.assertTrue(app.cancelar_procesamiento)
+                    self.assertFalse(app.procesando)
+                    self.assertTrue(mock_proc.kill.called or mock_proc.terminate.called)
+                    self.assertFalse(os.path.exists(temp_file))
+                    self.assertIsNone(app.archivo_salida_actual)
+        finally:
+            root.destroy()
+
+    def test_exit_application_saves_queue_with_percent_in_path(self):
+        import configparser
+        import json
+        import tempfile
+        import tkinter as tk
+        from unittest.mock import MagicMock, patch
+        from video_workstation.ui.app import VWSuite
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_cfg = os.path.join(tmpdir, "vw_config.ini")
+                tmp_queue = os.path.join(tmpdir, "vw_queue.ini")
+                with patch("video_workstation.ui.app.CONFIG_FILE", tmp_cfg), \
+                     patch("video_workstation.ui.app.QUEUE_FILE", tmp_queue), \
+                     patch("video_workstation.ui.app.VWSuite._create_styles"), \
+                     patch("video_workstation.ui.app.VWSuite._create_menu"), \
+                     patch("video_workstation.ui.app.VWSuite._create_ui"), \
+                     patch("video_workstation.ui.app.VWSuite._apply_theme"), \
+                     patch("video_workstation.ui.app.VWSuite._center_window"), \
+                     patch("video_workstation.ui.app.VWSuite._check_ffmpeg_on_startup"), \
+                     patch("video_workstation.ui.app.VWSuite._start_gpu_detection"), \
+                     patch("tkinter.messagebox.askyesno", return_value=True):
+                    app = VWSuite()
+                    app.lista = MagicMock()
+                    app.lista.get.return_value = [r"C:\Videos\100% Anime\ep%2001.mkv"]
+                    app.lista_omitidos = MagicMock()
+                    app.lista_omitidos.get.return_value = [r"C:\Videos\50%_fail.mkv"]
+                    app.root = MagicMock()
+
+                    app.exit_application()
+
+                    self.assertTrue(os.path.exists(tmp_queue))
+                    cfg = configparser.ConfigParser(interpolation=None)
+                    cfg.read(tmp_queue, encoding="utf-8")
+                    self.assertEqual(
+                        json.loads(cfg.get("Queue", "lista")),
+                        [r"C:\Videos\100% Anime\ep%2001.mkv"],
+                    )
+                    self.assertEqual(
+                        json.loads(cfg.get("Queue", "lista_omitidos")),
+                        [r"C:\Videos\50%_fail.mkv"],
+                    )
         finally:
             root.destroy()
 

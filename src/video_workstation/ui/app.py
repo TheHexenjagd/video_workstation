@@ -1011,7 +1011,7 @@ class VWSuite(
 
         try:
             if os.path.exists(QUEUE_FILE):
-                queue_ini = configparser.ConfigParser()
+                queue_ini = configparser.ConfigParser(interpolation=None)
                 queue_ini.read(QUEUE_FILE, encoding="utf-8")
                 if queue_ini.has_section("Queue"):
                     lista_data = json.loads(queue_ini.get("Queue", "lista", fallback="[]"))
@@ -1907,13 +1907,14 @@ class VWSuite(
                 parent=self.root
             )
             if guardar:
-                validos_activos = [f for f in self.lista.get(0, tk.END) if f and str(f).strip()]
-                validos_omitidos = [f for f in self.lista_omitidos.get(0, tk.END) if f and str(f).strip()]
-                queue_ini = configparser.ConfigParser()
-                queue_ini.add_section("Queue")
-                queue_ini.set("Queue", "lista", json.dumps(validos_activos))
-                queue_ini.set("Queue", "lista_omitidos", json.dumps(validos_omitidos))
+                validos_activos = [str(f) for f in self.lista.get(0, tk.END) if f and str(f).strip()]
+                validos_omitidos = [str(f) for f in self.lista_omitidos.get(0, tk.END) if f and str(f).strip()]
                 try:
+                    os.makedirs(os.path.dirname(QUEUE_FILE), exist_ok=True)
+                    queue_ini = configparser.ConfigParser(interpolation=None)
+                    queue_ini.add_section("Queue")
+                    queue_ini.set("Queue", "lista", json.dumps(validos_activos, ensure_ascii=False))
+                    queue_ini.set("Queue", "lista_omitidos", json.dumps(validos_omitidos, ensure_ascii=False))
                     with open(QUEUE_FILE, "w", encoding="utf-8") as f:
                         queue_ini.write(f)
                 except Exception as exc:
