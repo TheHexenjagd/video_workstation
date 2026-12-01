@@ -17,6 +17,13 @@ BITMAP_SUB_CODECS = {
     "vplayer",
 }
 
+OVERLAY_BITMAP_SUB_CODECS = {
+    "hdmv_pgs_subtitle",
+    "dvd_subtitle",
+    "dvb_subtitle",
+    "xsub",
+}
+
 COMPATIBLE_MP4_VIDEO_CODECS = {
     "h264",
     "hevc",

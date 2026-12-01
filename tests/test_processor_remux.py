@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 from video_workstation.media.processor import (
     MediaProcessorMixin,
+    _build_hardsub_bitmap_filter_complex,
+    _build_hardsub_video_filter,
     _is_mp4_audio_copy_compatible,
     _is_mp4_video_copy_compatible,
 )
@@ -131,6 +133,85 @@ class TestProcessorRemux(unittest.TestCase):
         cmd = proc.commands[0]
         self.assertIn("-tag:v:0", cmd)
         self.assertIn("mp4v", cmd)
+
+    def test_hdr_and_sdr_videos_form_separate_subgroups(self):
+        proc = _DummyProcessor([])
+        sdr_info = {
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264"},
+                {"index": 1, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "eng"}},
+                {"index": 2, "codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "spa"}},
+            ]
+        }
+        hdr_info = {
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "hevc",
+                    "color_transfer": "smpte2084",
+                    "color_primaries": "bt2020",
+                },
+                {"index": 1, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "eng"}},
+                {"index": 2, "codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "spa"}},
+            ]
+        }
+        info_by_file = {"sdr1.mkv": sdr_info, "sdr2.mkv": sdr_info, "hdr1.mkv": hdr_info}
+        proc._ffprobe_info = lambda path: info_by_file[path]
+
+        subgroups = proc._get_subgroup_map(["sdr1.mkv", "hdr1.mkv", "sdr2.mkv"])
+
+        self.assertEqual(len(subgroups), 2)
+        self.assertEqual(subgroups[0]["archivos"], ["sdr1.mkv", "sdr2.mkv"])
+        self.assertFalse(subgroups[0]["firma"][2])
+        self.assertEqual(subgroups[1]["archivos"], ["hdr1.mkv"])
+        self.assertTrue(subgroups[1]["firma"][2])
+
+    def test_build_hardsub_video_filter_sdr_and_hdr(self):
+        sdr_vf = _build_hardsub_video_filter(ass_path=r"C:\tmp\sub.ass", es_hdr=False)
+        self.assertEqual(sdr_vf, "ass='C\\:/tmp/sub.ass',format=yuv420p")
+
+        hdr_vf = _build_hardsub_video_filter(ass_path=r"C:\tmp\sub.ass", es_hdr=True)
+        self.assertIn("tonemap=tonemap=hable:desat=0", hdr_vf)
+        self.assertIn("zscale=t=bt709:m=bt709:r=tv", hdr_vf)
+        self.assertTrue(hdr_vf.endswith("ass='C\\:/tmp/sub.ass',format=yuv420p"))
+
+    def test_build_hardsub_bitmap_filter_complex_sdr_and_hdr(self):
+        sdr_fc = _build_hardsub_bitmap_filter_complex(2, es_hdr=False)
+        self.assertEqual(
+            sdr_fc,
+            "[0:2][0:v:0]scale2ref[sub][vid];[vid][sub]overlay=eof_action=pass,format=yuv420p[vout]",
+        )
+
+        hdr_fc = _build_hardsub_bitmap_filter_complex(3, es_hdr=True)
+        self.assertIn("[0:v:0]zscale=t=linear:npl=100", hdr_fc)
+        self.assertIn("[0:3][vbase]scale2ref[sub][vid]", hdr_fc)
+        self.assertTrue(hdr_fc.endswith("[vid][sub]overlay=eof_action=pass,format=yuv420p[vout]"))
+
+    def test_bitmap_hardsub_uses_filter_complex_without_ass_extraction(self):
+        proc = _DummyProcessor([SimpleNamespace(returncode=0, stderr="")])
+        proc.gpu_availability = {"nvidia": True}
+        proc.gpus_status = {"nvidia": (True, "OK")}
+        proc.decod_hw_var = _DummyVar("none")
+        info = {
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264"},
+                {"index": 1, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "eng"}},
+                {"index": 2, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle", "tags": {"language": "spa"}},
+            ]
+        }
+        combos = [{"audio_indices": [1], "sub_indices": [2], "label": "ENG_subSPA", "hardsub": True}]
+        errores = []
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ok, fail = proc._build_combinations(str(Path(tmpdir) / "movie.mkv"), tmpdir, info, combos, errores)
+
+        self.assertEqual((ok, fail), (1, 0))
+        self.assertEqual(len(proc.commands), 1)
+        cmd = proc.commands[0]
+        self.assertIn("-filter_complex", cmd)
+        self.assertIn("[vout]", cmd)
+        self.assertNotIn("-vf", cmd)
 
 
 if __name__ == "__main__":

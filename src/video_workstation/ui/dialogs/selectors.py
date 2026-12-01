@@ -4,7 +4,7 @@ import os
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from video_workstation.constants import BITMAP_SUB_CODECS
+from video_workstation.constants import BITMAP_SUB_CODECS, OVERLAY_BITMAP_SUB_CODECS
 from video_workstation.media.ffprobe import (
     get_track_identifier as obtener_identificador_pista,
     is_hdr_video as _video_es_hdr,
@@ -329,24 +329,26 @@ class TrackSelectorDialogMixin:
         sub_vars = []
 
         es_hdr = _video_es_hdr(info)
+        hardsub_label = "Hacer hardsub (Incrustar + HDR→SDR)" if es_hdr else "Hacer hardsub (Incrustar)"
 
         def actualizar_estado_hardsub():
             aud_sel = [s for v, s in audio_vars if v.get()]
             sub_sel = [s for v, s in sub_vars if v.get()]
-            if es_hdr:
-                var_hardsub.set(False)
-                cb_hardsub.config(state=tk.DISABLED, text="Hacer hardsub (Desactivado: video HDR)")
-            elif len(aud_sel) == 1 and len(sub_sel) == 1:
+            if len(aud_sel) == 1 and len(sub_sel) == 1:
                 sub_codec = (sub_sel[0].get("codec_name") or "").lower()
-                if sub_codec in BITMAP_SUB_CODECS:
+                if sub_codec in BITMAP_SUB_CODECS and sub_codec not in OVERLAY_BITMAP_SUB_CODECS:
                     var_hardsub.set(False)
-                    cb_hardsub.config(state=tk.DISABLED, text="Hacer hardsub (Desactivado: subtítulo bitmap)")
+                    cb_hardsub.config(state=tk.DISABLED, text="Hacer hardsub (Desactivado: subtítulo no compatible)")
                 else:
-                    cb_hardsub.config(state=tk.NORMAL, text="Hacer hardsub (Incrustar)")
+                    if sub_codec in OVERLAY_BITMAP_SUB_CODECS:
+                        label_text = "Hacer hardsub (Incrustar Bitmap + HDR→SDR)" if es_hdr else "Hacer hardsub (Incrustar Bitmap)"
+                    else:
+                        label_text = hardsub_label
+                    cb_hardsub.config(state=tk.NORMAL, text=label_text)
                     var_hardsub.set(True)
             else:
                 var_hardsub.set(False)
-                cb_hardsub.config(state=tk.DISABLED, text="Hacer hardsub (Incrustar)")
+                cb_hardsub.config(state=tk.DISABLED, text=hardsub_label)
 
         tk.Label(scrollable_frame, text="Audio", bg=t["bg_surface"], fg=t["success"], font=("Segoe UI", 9, "bold")).pack(anchor=tk.W, padx=6, pady=(6, 2))
         for i, s in enumerate(audio_streams):

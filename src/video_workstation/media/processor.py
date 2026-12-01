@@ -16,6 +16,7 @@ from video_workstation.constants import (
     COMPATIBLE_MP4_AUDIO_CODECS,
     COMPATIBLE_MP4_VIDEO_CODECS,
     INCOMPATIBLE_MP4_AUDIO_CODECS,
+    OVERLAY_BITMAP_SUB_CODECS,
     STRIP_METADATA_ARGS,
 )
 from video_workstation.media.ffprobe import (
@@ -56,6 +57,38 @@ def _is_mp4_video_copy_compatible(codec_name):
     """Return True if a video codec can be stream-copied into an MP4 container."""
     codec = (codec_name or "").lower()
     return not codec or codec in COMPATIBLE_MP4_VIDEO_CODECS
+
+
+_HDR_TONEMAP_CHAIN = (
+    "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+    "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+)
+
+
+def _build_hardsub_video_filter(ass_path=None, es_hdr=False):
+    """Build the FFmpeg -vf filter chain for hardsub, adding HDR->SDR tonemapping when needed."""
+    filters = []
+    if es_hdr:
+        filters.append(_HDR_TONEMAP_CHAIN)
+    if ass_path:
+        esc = ass_path.replace("\\", "/").replace(":", "\\:")
+        filters.append(f"ass='{esc}'")
+    filters.append("format=yuv420p")
+    return ",".join(filters)
+
+
+def _build_hardsub_bitmap_filter_complex(sub_idx, es_hdr=False):
+    """Build the FFmpeg -filter_complex graph for overlaying bitmap subtitles."""
+    if es_hdr:
+        return (
+            f"[0:v:0]{_HDR_TONEMAP_CHAIN}[vbase];"
+            f"[0:{sub_idx}][vbase]scale2ref[sub][vid];"
+            "[vid][sub]overlay=eof_action=pass,format=yuv420p[vout]"
+        )
+    return (
+        f"[0:{sub_idx}][0:v:0]scale2ref[sub][vid];"
+        "[vid][sub]overlay=eof_action=pass,format=yuv420p[vout]"
+    )
 
 
 class MediaProcessorMixin:
@@ -136,12 +169,12 @@ class MediaProcessorMixin:
 
     def _get_language_signature(self, info):
         if not info or "streams" not in info:
-            return ((), ())
+            return ((), (), False)
         audio_streams = [s for s in info["streams"] if s.get("codec_type") == "audio"]
         subtitle_streams = [s for s in info["streams"] if s.get("codec_type") == "subtitle"]
         audio_langs = tuple((s.get("tags") or {}).get("language", "und").lower() for s in audio_streams)
         sub_langs = tuple((s.get("tags") or {}).get("language", "und").lower() for s in subtitle_streams)
-        return (audio_langs, sub_langs)
+        return (audio_langs, sub_langs, bool(_video_es_hdr(info)))
 
     def _format_language_summary(self, langs, max_items=5):
         if not langs:
@@ -518,7 +551,8 @@ class MediaProcessorMixin:
         subgrupo_num = self.subgrupos.get(firma, 1)
         audio_langs_str = self._format_language_summary(firma[0])
         sub_langs_str = self._format_language_summary(firma[1])
-        subgrupo_label = f"Subgrupo {subgrupo_num} (Audio: {audio_langs_str} | Subs: {sub_langs_str})"
+        hdr_tag = " | HDR" if (len(firma) > 2 and firma[2]) else ""
+        subgrupo_label = f"Subgrupo {subgrupo_num} (Audio: {audio_langs_str} | Subs: {sub_langs_str}{hdr_tag})"
 
         self._log_message(f"  -> Abriendo selección de versiones para el {subgrupo_label}...")
 
@@ -573,15 +607,16 @@ class MediaProcessorMixin:
             self.archivo_salida_actual = output_path
 
             usar_hardsub = bool(combo.get("hardsub"))
-            if usar_hardsub:
-                if _video_es_hdr(info):
-                    self._log_message(f"  -> Aviso: Hardsub desactivado en '{label}' (video HDR; se hará remux sin pérdida para proteger el color).")
+            es_hdr = _video_es_hdr(info)
+            es_bitmap_overlay = False
+            if usar_hardsub and sub_indices:
+                sub_obj = next((st for st in subtitle_streams if st.get("index") == sub_indices[0]), None)
+                sub_codec = (sub_obj.get("codec_name") or "").lower() if sub_obj else ""
+                if sub_codec in OVERLAY_BITMAP_SUB_CODECS:
+                    es_bitmap_overlay = True
+                elif sub_codec in BITMAP_SUB_CODECS:
+                    self._log_message(f"  -> Aviso: Hardsub desactivado en '{label}' (subtítulo no compatible con incrustación).")
                     usar_hardsub = False
-                elif sub_indices:
-                    sub_obj = next((st for st in subtitle_streams if st.get("index") == sub_indices[0]), None)
-                    if sub_obj and (sub_obj.get("codec_name") or "").lower() in BITMAP_SUB_CODECS:
-                        self._log_message(f"  -> Aviso: Hardsub desactivado en '{label}' (subtítulo bitmap no compatible con incrustación).")
-                        usar_hardsub = False
 
             if usar_hardsub:
                 gpu = self.gpu_acel_var.get()
@@ -601,7 +636,15 @@ class MediaProcessorMixin:
                 temp_utf8_sub_path = None
 
                 try:
-                    if sub_idx is not None:
+                    video_filter = None
+                    filter_complex = None
+                    if sub_idx is not None and es_bitmap_overlay:
+                        if es_hdr:
+                            self._log_message(f"  -> Subtítulo bitmap + HDR en '{label}': aplicando tone-mapping HDR→SDR y overlay directo...")
+                        else:
+                            self._log_message(f"  -> Subtítulo bitmap en '{label}': incrustando mediante overlay directo...")
+                        filter_complex = _build_hardsub_bitmap_filter_complex(sub_idx, es_hdr=es_hdr)
+                    elif sub_idx is not None:
                         tf = tempfile.NamedTemporaryFile(mode="w", suffix=".ass", delete=False, encoding="utf-8")
                         temp_subtitle_path = tf.name
                         tf.close()
@@ -628,10 +671,13 @@ class MediaProcessorMixin:
                             fail += 1
                             continue
 
-                        esc = temp_subtitle_path.replace("\\", "/").replace(":", "\\:")
-                        video_filter = f"ass='{esc}',format=yuv420p"
+                        if es_hdr:
+                            self._log_message(f"  -> Video HDR detectado en '{label}': aplicando tone-mapping HDR→SDR antes de incrustar subtítulos...")
+                        video_filter = _build_hardsub_video_filter(ass_path=temp_subtitle_path, es_hdr=es_hdr)
                     else:
-                        video_filter = "format=yuv420p"
+                        if es_hdr:
+                            self._log_message(f"  -> Video HDR detectado en '{label}': aplicando tone-mapping HDR→SDR...")
+                        video_filter = _build_hardsub_video_filter(ass_path=None, es_hdr=es_hdr)
 
                     audio_codec = None
                     for s in info["streams"]:
@@ -651,38 +697,36 @@ class MediaProcessorMixin:
                     color_flags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 
                     def _build_encode_cmd(hw_opts):
+                        if filter_complex:
+                            filter_args = ["-filter_complex", filter_complex, "-map", "[vout]", "-map", f"0:{audio_idx}"]
+                        else:
+                            filter_args = ["-map", "0:v:0", "-map", f"0:{audio_idx}", "-vf", video_filter]
+
                         if gpu == "nvidia":
-                            return [
-                                self.ffmpeg_path, *hw_opts, "-i", input_file,
-                                "-map", "0:v:0", "-map", f"0:{audio_idx}",
-                                "-vf", video_filter,
+                            codec_args = [
                                 "-c:v", "h264_nvenc", "-preset", preset,
                                 "-profile:v", "high", "-rc", "vbr", "-cq", "23",
                                 "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M",
-                                *color_flags,
-                                *audio_settings, *meta_args, "-movflags", "+faststart", "-y", str(output_path)
                             ]
                         elif gpu == "intel":
-                            return [
-                                self.ffmpeg_path, *hw_opts, "-i", input_file,
-                                "-map", "0:v:0", "-map", f"0:{audio_idx}",
-                                "-vf", video_filter,
+                            codec_args = [
                                 "-c:v", "h264_qsv", "-preset", preset,
                                 "-global_quality", "23",
                                 "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M",
-                                *color_flags,
-                                *audio_settings, *meta_args, "-movflags", "+faststart", "-y", str(output_path)
                             ]
                         else:
-                            return [
-                                self.ffmpeg_path, *hw_opts, "-i", input_file,
-                                "-map", "0:v:0", "-map", f"0:{audio_idx}",
-                                "-vf", video_filter,
+                            codec_args = [
                                 "-c:v", "h264_amf", "-quality", preset,
                                 "-rc", "vbr_peak", "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M",
-                                *color_flags,
-                                *audio_settings, *meta_args, "-movflags", "+faststart", "-y", str(output_path)
                             ]
+
+                        return [
+                            self.ffmpeg_path, *hw_opts, "-i", input_file,
+                            *filter_args,
+                            *codec_args,
+                            *color_flags,
+                            *audio_settings, *meta_args, "-movflags", "+faststart", "-y", str(output_path),
+                        ]
 
                     cmd = _build_encode_cmd(hwaccel_opts)
                     self._record_activity("procesando", os.path.basename(input_file), f"Hardsub ({label})", "Incrustando subtítulos...", item_key=f"combo:{output_path}")
@@ -1146,7 +1190,8 @@ class MediaProcessorMixin:
             txt_archivos = f"{cant_archivos} archivo" if cant_archivos == 1 else f"{cant_archivos} archivos"
             audio_langs_str = self._format_language_summary(firma[0])
             sub_langs_str = self._format_language_summary(firma[1])
-            subgrupo_label = f"Subgrupo {sg['num']} de {total_sg} ({txt_archivos}) | Audio: {audio_langs_str} | Subs: {sub_langs_str}"
+            hdr_tag = " | HDR" if (len(firma) > 2 and firma[2]) else ""
+            subgrupo_label = f"Subgrupo {sg['num']} de {total_sg} ({txt_archivos}) | Audio: {audio_langs_str} | Subs: {sub_langs_str}{hdr_tag}"
 
             while True:
                 r = self._show_combination_selector(
