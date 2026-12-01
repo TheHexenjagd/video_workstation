@@ -62,7 +62,7 @@ class ReportsDialogMixin:
             if filtrados:
                 callback_exito(filtrados)
             else:
-                messagebox.showwarning("Cola vacia", "No quedan archivos validos para procesar tras excluir los errores.")
+                self._show_themed_notice("Cola vacía", "No quedan archivos válidos para procesar tras excluir los errores.", kind="warning")
 
         def cmd_omitir_problemas():
             filtrados = [r["archivo"] for r in resultados if not r["has_error"] and not r["has_warning"]]
@@ -75,7 +75,7 @@ class ReportsDialogMixin:
             if filtrados:
                 callback_exito(filtrados)
             else:
-                messagebox.showwarning("Cola vacia", "No quedan archivos limpios sin advertencias ni errores para procesar.")
+                self._show_themed_notice("Cola vacía", "No quedan archivos limpios sin advertencias ni errores para procesar.", kind="warning")
 
         def cmd_cancelar():
             self._clear_subgroups()

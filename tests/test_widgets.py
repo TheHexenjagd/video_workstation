@@ -147,7 +147,7 @@ class TestCenterWindow(unittest.TestCase):
                      patch("video_workstation.ui.app.VWSuite._center_window"), \
                      patch("video_workstation.ui.app.VWSuite._check_ffmpeg_on_startup"), \
                      patch("video_workstation.ui.app.VWSuite._start_gpu_detection"), \
-                     patch("tkinter.messagebox.askyesno", return_value=True):
+                     patch("video_workstation.ui.app.VWSuite._show_themed_confirm", return_value=True):
                     app = VWSuite()
                     app.procesando = True
                     app.proceso_actual = mock_proc
@@ -193,7 +193,7 @@ class TestCenterWindow(unittest.TestCase):
                      patch("video_workstation.ui.app.VWSuite._center_window"), \
                      patch("video_workstation.ui.app.VWSuite._check_ffmpeg_on_startup"), \
                      patch("video_workstation.ui.app.VWSuite._start_gpu_detection"), \
-                     patch("tkinter.messagebox.askyesno", return_value=True):
+                     patch("video_workstation.ui.app.VWSuite._show_themed_confirm", return_value=True):
                     app = VWSuite()
                     app.lista = MagicMock()
                     app.lista.get.return_value = [r"C:\Videos\100% Anime\ep%2001.mkv"]
@@ -238,6 +238,119 @@ class TestModernCheckbutton(unittest.TestCase):
             self.assertEqual(cb.state, tk.NORMAL)
             self.assertEqual(cb.text, "Hacer hardsub (Desactivado: video HDR)")
             self.assertGreater(cb.width, initial_width)
+        finally:
+            root.destroy()
+
+
+class TestQueueLiveUpdates(unittest.TestCase):
+    def test_handle_finished_file_removes_from_queue_and_moves_errors(self):
+        import tempfile
+        import tkinter as tk
+        from unittest.mock import patch
+        from video_workstation.ui.app import VWSuite
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_cfg = os.path.join(tmpdir, "vw_config.ini")
+                tmp_queue = os.path.join(tmpdir, "vw_queue.ini")
+                with patch("video_workstation.ui.app.CONFIG_FILE", tmp_cfg), \
+                     patch("video_workstation.ui.app.QUEUE_FILE", tmp_queue), \
+                     patch("video_workstation.ui.app.VWSuite._create_styles"), \
+                     patch("video_workstation.ui.app.VWSuite._create_menu"), \
+                     patch("video_workstation.ui.app.VWSuite._create_ui"), \
+                     patch("video_workstation.ui.app.VWSuite._apply_theme"), \
+                     patch("video_workstation.ui.app.VWSuite._center_window"), \
+                     patch("video_workstation.ui.app.VWSuite._check_ffmpeg_on_startup"), \
+                     patch("video_workstation.ui.app.VWSuite._start_gpu_detection"):
+                    app = VWSuite()
+                    app.lista = tk.Listbox(root)
+                    app.lista_omitidos = tk.Listbox(root)
+                    app._nav_buttons = {}
+
+                    f_ok = r"C:\Videos\ok.mkv"
+                    f_err = r"C:\Videos\fail.mkv"
+                    f_rest = r"C:\Videos\pending.mkv"
+                    for f in (f_ok, f_err, f_rest):
+                        app.lista.insert(tk.END, f)
+
+                    app._handle_finished_file(f_ok, False)
+                    self.assertEqual(list(app.lista.get(0, tk.END)), [f_err, f_rest])
+                    self.assertEqual(list(app.lista_omitidos.get(0, tk.END)), [])
+
+                    app._handle_finished_file(f_err, True)
+                    self.assertEqual(list(app.lista.get(0, tk.END)), [f_rest])
+                    self.assertEqual(list(app.lista_omitidos.get(0, tk.END)), [f_err])
+        finally:
+            root.destroy()
+
+    def test_process_queue_worker_emits_archivo_terminado_per_file(self):
+        import queue
+        from unittest.mock import MagicMock
+        from video_workstation.media.processor import MediaProcessorMixin
+
+        class DummyProcessor(MediaProcessorMixin):
+            def __init__(self):
+                self.procesando = False
+                self.cancelar_procesamiento = False
+                self.msg_queue = queue.Queue()
+                self.subgrupos = {("jpn", "spa", False): 1}
+                self.combinaciones_por_grupo = {}
+                self.combinaciones_a_aplicar = {}
+
+            def _log_message(self, msg):
+                pass
+
+            def _clear_subgroups(self):
+                pass
+
+            def _strip_tracks_processing(self, archivo, output_dir, errores):
+                if archivo.endswith("ok.mkv"):
+                    return (1, 0)
+                errores.append((archivo, "fallo"))
+                return (0, 1)
+
+        proc = DummyProcessor()
+        proc._process_queue_worker([r"C:\v\ok.mkv", r"C:\v\fail.mkv"], r"C:\out")
+
+        events = []
+        while not proc.msg_queue.empty():
+            events.append(proc.msg_queue.get_nowait())
+
+        finished_files = [e for e in events if e[0] == "ARCHIVO_TERMINADO"]
+        self.assertEqual(
+            finished_files,
+            [
+                ("ARCHIVO_TERMINADO", r"C:\v\ok.mkv", False),
+                ("ARCHIVO_TERMINADO", r"C:\v\fail.mkv", True),
+            ],
+        )
+
+    def test_show_themed_choice_dialog_returns_default_on_escape(self):
+        import tkinter as tk
+        from video_workstation.ui.theme import get_theme
+        from video_workstation.ui.widgets import show_themed_choice_dialog
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            theme = get_theme("light")
+            root.after(50, lambda: [w.destroy() for w in root.winfo_children() if isinstance(w, tk.Toplevel)])
+            res = show_themed_choice_dialog(
+                root,
+                theme,
+                title="Test",
+                header_title="Titulo",
+                message="Mensaje de prueba",
+                choices=[
+                    ("volver", "Volver", "secondary"),
+                    ("omitir", "Omitir", "warning"),
+                    ("cancelar", "Cancelar", "danger"),
+                ],
+                default_value="volver",
+            )
+            self.assertEqual(res, "volver")
         finally:
             root.destroy()
 

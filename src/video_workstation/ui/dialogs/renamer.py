@@ -54,7 +54,7 @@ class RenamerDialogMixin:
     def open_renamer(self):
         archivos = list(self.lista.get(0, tk.END))
         if not archivos:
-            messagebox.showerror("Error", "Agrega al menos un video a la cola principal antes de renombrar.", parent=self.root)
+            self._show_themed_notice("Error", "Agrega al menos un video a la cola principal antes de renombrar.", kind="error", parent=self.root)
             return
 
         # Declarar variables al inicio para uso en closures y bindings
@@ -158,7 +158,7 @@ class RenamerDialogMixin:
             if not nombre:
                 return
             if nombre in PRESET_RENAME_TEMPLATES:
-                messagebox.showerror("Error", "No puedes sobrescribir los presets predefinidos del sistema.", parent=dialog)
+                self._show_themed_notice("Error", "No puedes sobrescribir los presets predefinidos del sistema.", kind="error", parent=dialog)
                 return
             
             try:
@@ -183,17 +183,17 @@ class RenamerDialogMixin:
             
             cb_presets["values"] = list(obtener_todos_presets().keys())
             cb_presets.set(nombre)
-            messagebox.showinfo("Guardado", f"Preset '{nombre}' guardado con éxito.", parent=dialog)
+            self._show_themed_notice("Guardado", f"Preset '{nombre}' guardado con éxito.", kind="info", parent=dialog)
 
         def eliminar_preset_seleccionado():
             sel = cb_presets.get()
             if not sel:
                 return
             if sel in PRESET_RENAME_TEMPLATES:
-                messagebox.showerror("Error", "No puedes eliminar los presets predefinidos del sistema.", parent=dialog)
+                self._show_themed_notice("Error", "No puedes eliminar los presets predefinidos del sistema.", kind="error", parent=dialog)
                 return
             
-            if messagebox.askyesno("Eliminar Preset", f"¿Estás seguro de que deseas eliminar el preset '{sel}'?", parent=dialog):
+            if self._show_themed_confirm("Eliminar Preset", f"¿Estás seguro de que deseas eliminar el preset '{sel}'?", kind="warning", parent=dialog):
                 try:
                     curr = json.loads(self.config_ini.get("Options", "rename_presets", fallback="{}"))
                 except Exception:
@@ -212,7 +212,7 @@ class RenamerDialogMixin:
                 
                 cb_presets["values"] = list(obtener_todos_presets().keys())
                 cb_presets.set("")
-                messagebox.showinfo("Eliminado", f"Preset '{sel}' eliminado con éxito.", parent=dialog)
+                self._show_themed_notice("Eliminado", f"Preset '{sel}' eliminado con éxito.", kind="info", parent=dialog)
 
         RoundedButton(row_presets, text="Guardar actual", command=guardar_preset_actual, bg=t["btn_success"], fg="#FFFFFF", font=("Segoe UI", 8, "bold"), width=110, height=26).pack(side=tk.LEFT, padx=3)
         RoundedButton(row_presets, text="Eliminar", command=eliminar_preset_seleccionado, bg=t["btn_danger"], fg="#FFFFFF", font=("Segoe UI", 8, "bold"), width=75, height=26).pack(side=tk.LEFT, padx=3)
@@ -492,7 +492,7 @@ class RenamerDialogMixin:
 
     def _execute_renaming(self, dialog, archivos, tree, item_to_path=None):
         if not archivos:
-            messagebox.showwarning("Sin archivos", "No hay archivos en la cola para renombrar.", parent=dialog)
+            self._show_themed_notice("Sin archivos", "No hay archivos en la cola para renombrar.", kind="warning", parent=dialog)
             return
 
         has_errors = False
@@ -508,24 +508,25 @@ class RenamerDialogMixin:
                 has_conflicts = True
 
         if has_errors:
-            messagebox.showerror("Error de Validación", "Por favor, corrija los errores de caracteres inválidos antes de aplicar el renombrado.", parent=dialog)
+            self._show_themed_notice("Error de Validación", "Por favor, corrija los errores de caracteres inválidos antes de aplicar el renombrado.", kind="error", parent=dialog)
             return
 
         if has_conflicts:
-            confirm = messagebox.askyesno(
+            confirm = self._show_themed_confirm(
                 "Confirmar Conflictos",
                 "Hay conflictos detectados (nombres duplicados o archivos existentes en disco).\n"
                 "¿Desea continuar de todos modos? Algunos archivos podrían no renombrarse o sobrescribirse.",
+                kind="warning",
                 parent=dialog,
-                icon="warning"
             )
             if not confirm:
                 return
         else:
-            confirm = messagebox.askyesno(
+            confirm = self._show_themed_confirm(
                 "Confirmar Renombrado",
                 f"¿Desea proceder a renombrar los {len(archivos)} archivos de la cola?",
-                parent=dialog
+                kind="info",
+                parent=dialog,
             )
             if not confirm:
                 return
@@ -578,5 +579,5 @@ class RenamerDialogMixin:
         self._log_message(f"Renombrados con éxito: {ok_count} | Errores: {fail_count}")
 
         dialog.destroy()
-        messagebox.showinfo("Renombrado Finalizado", f"Se han renombrado {ok_count} archivos correctamente.\nErrores: {fail_count}")
+        self._show_themed_notice("Renombrado Finalizado", f"Se han renombrado {ok_count} archivos correctamente.\nErrores: {fail_count}", kind="warning" if fail_count > 0 else "info")
 

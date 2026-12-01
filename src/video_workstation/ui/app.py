@@ -1338,7 +1338,7 @@ class VWSuite(
             else:
                 subprocess.Popen(["xdg-open", objetivo])
         except Exception as exc:
-            messagebox.showerror("Error", f"No se pudo abrir el registro:\n{exc}")
+            self._show_themed_notice("Error", f"No se pudo abrir el registro:\n{exc}", kind="error")
 
     def _log_message(self, msg):
         self._write_log_file(msg)
@@ -1442,6 +1442,9 @@ class VWSuite(
                         self.progress_label.config(text=estado_str)
                         if hasattr(self, "lbl_top_status"):
                             self.lbl_top_status.config(text=estado_str)
+                    elif msg[0] == "ARCHIVO_TERMINADO":
+                        _, archivo, tuvo_error = msg
+                        self._handle_finished_file(archivo, tuvo_error)
                     elif msg[0] == "FINALIZADO":
                         ok = msg[1]
                         fail = msg[2]
@@ -1499,7 +1502,7 @@ class VWSuite(
 
                         title = "Proceso cancelado" if fue_cancelado else "Completado"
                         desc = "El procesamiento fue cancelado por el usuario." if fue_cancelado else "Proceso terminado."
-                        messagebox.showinfo(title, f"{desc}\n\nExitos: {ok}\nFallos: {fail}")
+                        self._show_themed_notice(title, f"{desc}\n\nÉxitos: {ok}\nFallos: {fail}", kind="warning" if (fue_cancelado or fail > 0) else "info")
 
                         total = ok + fail
                         if total > 1 and fail > 0 and errores:
@@ -1525,6 +1528,22 @@ class VWSuite(
         if self.procesando or not self.msg_queue.empty():
             self.root.after(100, self._poll_ui_queue)
 
+    def _handle_finished_file(self, archivo, tuvo_error):
+        """Remove a finished file from the queue immediately, moving it to Omitidos/Errores on error."""
+        archivo_norm = os.path.normcase(os.path.normpath(archivo))
+
+        all_items = list(self.lista.get(0, tk.END))
+        for idx in range(len(all_items) - 1, -1, -1):
+            if os.path.normcase(os.path.normpath(all_items[idx])) == archivo_norm:
+                self.lista.delete(idx)
+
+        if tuvo_error:
+            existentes_norm = {os.path.normcase(os.path.normpath(x)) for x in self.lista_omitidos.get(0, tk.END)}
+            if archivo_norm not in existentes_norm:
+                self.lista_omitidos.insert(tk.END, archivo)
+
+        self._update_queue_counters()
+
     def _move_to_skipped(self, archivos):
         archivos_set = set(archivos)
 
@@ -1545,7 +1564,7 @@ class VWSuite(
     def requeue_skipped(self):
         sel = self.lista_omitidos.curselection()
         if not sel:
-            messagebox.showwarning("Sin seleccion", "Selecciona elementos en la lista de omitidos", parent=self.root)
+            self._show_themed_notice("Sin selección", "Selecciona elementos en la lista de omitidos", kind="warning", parent=self.root)
             return
 
         items_to_move = [self.lista_omitidos.get(i) for i in sel]
@@ -1565,7 +1584,7 @@ class VWSuite(
     def remove_selected_skipped(self):
         sel = self.lista_omitidos.curselection()
         if not sel:
-            messagebox.showwarning("Sin seleccion", "Selecciona elementos en la lista de omitidos", parent=self.root)
+            self._show_themed_notice("Sin selección", "Selecciona elementos en la lista de omitidos", kind="warning", parent=self.root)
             return
         for i in reversed(sel):
             self.lista_omitidos.delete(i)
@@ -1574,7 +1593,7 @@ class VWSuite(
     def clear_skipped(self):
         if self.lista_omitidos.size() == 0:
             return
-        if messagebox.askyesno("Confirmar", "Deseas limpiar todos los archivos omitidos?", parent=self.root):
+        if self._show_themed_confirm("Confirmar", "¿Deseas limpiar todos los archivos omitidos?", kind="warning", parent=self.root):
             self.lista_omitidos.delete(0, tk.END)
             self._update_queue_counters()
 
@@ -1631,12 +1650,12 @@ class VWSuite(
             self.lista.insert(tk.END, os.path.normpath(f))
         self._update_queue_counters()
 
-        messagebox.showinfo("Carga finalizada", f"Se agregaron {len(encontrados)} archivo(s)")
+        self._show_themed_notice("Carga finalizada", f"Se agregaron {len(encontrados)} archivo(s)", kind="info")
 
     def remove_selected_files(self):
         sel = self.lista.curselection()
         if not sel:
-            messagebox.showwarning("Sin seleccion", "Selecciona elementos")
+            self._show_themed_notice("Sin selección", "Selecciona elementos", kind="warning")
             return
         for i in reversed(sel):
             self.lista.delete(i)
@@ -1646,7 +1665,7 @@ class VWSuite(
     def clear_queue(self):
         if self.lista.size() == 0:
             return
-        if messagebox.askyesno("Confirmar", "Deseas limpiar toda la lista?"):
+        if self._show_themed_confirm("Confirmar", "¿Deseas limpiar toda la lista?", kind="warning"):
             self.lista.delete(0, tk.END)
             self._update_queue_counters()
             if hasattr(self, "ffprobe_cache"):
@@ -1692,12 +1711,13 @@ class VWSuite(
             self._update_config()
             self._show_themed_notice("FFProbe actualizado", f"FFProbe actualizado:\n{archivo}")
 
-    def _show_themed_notice(self, title, message, kind="info", parent=None):
-        """Show a studio-themed modal notification instead of a native Windows messagebox."""
+    def _show_themed_dialog(self, title, message, kind="info", parent=None, buttons=None, default_value=None):
+        """Show a studio-themed modal dialog with configurable buttons and return the chosen value."""
         t = get_theme(self.theme_var.get())
         owner = parent if (parent is not None and parent.winfo_exists()) else self.root
         badge_bg = t["danger"] if kind == "error" else (t["warning"] if kind == "warning" else t["accent"])
         badge_txt = "!" if kind in ("error", "warning") else "VW"
+        selected = [default_value]
 
         dlg = tk.Toplevel(owner)
         dlg.withdraw()
@@ -1747,17 +1767,33 @@ class VWSuite(
 
         tk.Frame(dlg, height=1, bg=t["border"]).pack(fill=tk.X)
 
+        def _choose(val):
+            selected[0] = val
+            dlg.destroy()
+
         btm = tk.Frame(dlg, bg=t["bg_app"], padx=16, pady=12)
         btm.pack(side=tk.BOTTOM, fill=tk.X)
-        btn_ok = tk.Button(
-            btm,
-            text="Aceptar",
-            command=dlg.destroy,
-            bg=t["btn_primary"],
-            fg=t["accent_fg"],
-            width=12,
-        )
-        btn_ok.pack(side=tk.RIGHT)
+        style_map = {
+            "primary": (t["btn_primary"], t["accent_fg"]),
+            "danger": (t["btn_danger"], "#FFFFFF"),
+            "warning": (t["btn_warning"], "#FFFFFF"),
+            "success": (t["btn_success"], "#FFFFFF"),
+            "secondary": (t["btn_secondary_bg"], t["btn_secondary_fg"]),
+        }
+        if not buttons:
+            buttons = [(True, "Aceptar", "primary")]
+        for val, text, style_kind in reversed(buttons):
+            bg_c, fg_c = style_map.get(style_kind, style_map["secondary"])
+            RoundedButton(
+                btm,
+                text=text,
+                command=lambda v=val: _choose(v),
+                bg=bg_c,
+                fg=fg_c,
+                font=("Segoe UI", 9, "bold"),
+                height=34,
+                padx=16,
+            ).pack(side=tk.RIGHT, padx=(8, 0))
 
         body = tk.Frame(dlg, bg=t["bg_app"], padx=16, pady=12)
         body.pack(fill=tk.BOTH, expand=True)
@@ -1786,9 +1822,34 @@ class VWSuite(
         h = max(230, dlg.winfo_reqheight())
         center_window(dlg, w, h, owner)
 
-        dlg.bind("<Return>", lambda _: dlg.destroy())
-        dlg.bind("<Escape>", lambda _: dlg.destroy())
+        dlg.bind("<Return>", lambda _: _choose(buttons[0][0]))
+        dlg.bind("<Escape>", lambda _: _choose(default_value))
         dlg.wait_window()
+        return selected[0]
+
+    def _show_themed_notice(self, title, message, kind="info", parent=None):
+        """Show a studio-themed modal notification instead of a native Windows messagebox."""
+        self._show_themed_dialog(
+            title,
+            message,
+            kind=kind,
+            parent=parent,
+            buttons=[(True, "Aceptar", "primary")],
+            default_value=True,
+        )
+
+    def _show_themed_confirm(self, title, message, kind="warning", parent=None, yes_text="Sí", no_text="No"):
+        """Show a studio-themed Yes/No confirmation modal and return True/False."""
+        return bool(
+            self._show_themed_dialog(
+                title,
+                message,
+                kind=kind,
+                parent=parent,
+                buttons=[(True, yes_text, "primary"), (False, no_text, "secondary")],
+                default_value=False,
+            )
+        )
 
     def show_ffmpeg_info(self):
         t = get_theme(self.theme_var.get())
@@ -1930,9 +1991,10 @@ class VWSuite(
 
     def exit_application(self):
         if self.procesando:
-            confirmar = messagebox.askyesno(
+            confirmar = self._show_themed_confirm(
                 "Proceso activo",
                 "Hay un proceso en curso.\n¿Deseas cancelarlo y salir de todos modos?",
+                kind="warning",
                 parent=self.root,
             )
             if not confirmar:
@@ -1983,10 +2045,11 @@ class VWSuite(
 
         cant_activos, cant_omitidos = self._update_queue_counters()
         if cant_activos > 0 or cant_omitidos > 0:
-            guardar = messagebox.askyesno(
+            guardar = self._show_themed_confirm(
                 "Guardar cola",
                 "¿Deseas guardar la lista actual de videos y omitidos para la próxima sesión?",
-                parent=self.root
+                kind="info",
+                parent=self.root,
             )
             if guardar:
                 validos_activos = [str(f) for f in self.lista.get(0, tk.END) if f and str(f).strip()]

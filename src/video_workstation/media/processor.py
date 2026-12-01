@@ -33,7 +33,7 @@ from video_workstation.media.subtitles import (
     find_external_subtitles as buscar_subtitulos_externos,
 )
 from video_workstation.ui.theme import get_theme
-from video_workstation.ui.widgets import center_window
+from video_workstation.ui.widgets import center_window, show_themed_choice_dialog
 from video_workstation.utils.binaries import (
     get_binary_filename,
     resolve_binary_path,
@@ -502,10 +502,11 @@ class MediaProcessorMixin:
         is_ok = self.gpu_availability.get(gpu_key, True)
         if not is_ok:
             status = self.gpus_status.get(gpu_key, (False, "No disponible"))
-            messagebox.showwarning(
+            self._show_themed_notice(
                 "Codificador no disponible",
                 f"El codificador seleccionado ({selected_lbl}) no está disponible o no se pudo inicializar en su sistema.\nDetalle: {status[1]}\n\nSe restablecerá la selección anterior.",
-                parent=self.root
+                kind="warning",
+                parent=self.root,
             )
             self._sync_gpu_combobox()
             return
@@ -1213,25 +1214,35 @@ class MediaProcessorMixin:
                     break
                 else:
                     if output_dir is not None:
-                        ans = messagebox.askyesno(
-                            "Cancelar procesamiento",
-                            f"Has cancelado la configuración del {subgrupo_label}.\n\n¿Deseas cancelar el inicio del procesamiento de toda la cola?",
-                            parent=self.root
+                        t_act = get_theme(self.theme_var.get())
+                        eleccion = show_themed_choice_dialog(
+                            self.root,
+                            t_act,
+                            title="Configuración cancelada - VW",
+                            header_title="Configuración de subgrupo cancelada",
+                            header_subtitle=subgrupo_label,
+                            message=(
+                                f"Has cancelado la configuración para {txt_archivos} de este subgrupo.\n\n"
+                                "¿Cómo deseas continuar?"
+                            ),
+                            choices=[
+                                ("volver", "Volver a configurar", "secondary"),
+                                ("omitir", "Omitir subgrupo", "warning"),
+                                ("cancelar", "Cancelar toda la cola", "danger"),
+                            ],
+                            default_value="volver",
+                            badge_color_key="warning",
+                            width=560,
+                            height=250,
                         )
-                        if ans:
+                        if eleccion == "cancelar":
                             self._clear_subgroups()
                             return False
+                        elif eleccion == "omitir":
+                            self._move_to_skipped(sg["archivos"])
+                            break
                         else:
-                            ans_omitir = messagebox.askyesno(
-                                "Omitir subgrupo",
-                                f"¿Deseas omitir los {txt_archivos} correspondientes a este subgrupo y continuar con los demás?\n\n(Si eliges 'No', volverás a abrir la configuración de este subgrupo)",
-                                parent=self.root
-                            )
-                            if ans_omitir:
-                                self._move_to_skipped(sg["archivos"])
-                                break
-                            else:
-                                continue
+                            continue
                     else:
                         self._clear_subgroups()
                         return False
@@ -1280,15 +1291,20 @@ class MediaProcessorMixin:
 
             if isinstance(result, tuple):
                 o, f = result
-                if f == 0 and o > 0:
+                tuvo_error = f > 0 or o == 0
+                if not tuvo_error:
                     archivos_exitosos.append(archivo)
                 ok += o
                 fail += f
             elif result:
+                tuvo_error = False
                 archivos_exitosos.append(archivo)
                 ok += 1
             else:
+                tuvo_error = True
                 fail += 1
+
+            self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, tuvo_error))
 
         self._log_message("===== FIN PROCESAMIENTO =====")
         self.msg_queue.put(("FINALIZADO", ok, fail, errores, fue_cancelado, archivos_exitosos))
@@ -1298,16 +1314,16 @@ class MediaProcessorMixin:
 
     def process_queue(self):
         if self.procesando:
-            messagebox.showwarning("En curso", "Ya hay un proceso activo")
+            self._show_themed_notice("En curso", "Ya hay un proceso activo", kind="warning")
             return
         self._clear_subgroups()
         output = self.salida_var.get().strip()
         if not output:
-            messagebox.showerror("Error", "Selecciona un directorio de salida")
+            self._show_themed_notice("Error", "Selecciona un directorio de salida", kind="error")
             return
         archivos = list(self.lista.get(0, tk.END))
         if not archivos:
-            messagebox.showerror("Error", "Agrega al menos un video")
+            self._show_themed_notice("Error", "Agrega al menos un video", kind="error")
             return
 
         def callback_iniciar(archivos_validos):
@@ -1318,7 +1334,7 @@ class MediaProcessorMixin:
 
             archivos_a_procesar = [f for f in archivos_validos if f in set(self.lista.get(0, tk.END))]
             if not archivos_a_procesar:
-                messagebox.showwarning("Cola vacía", "No quedan archivos para procesar.")
+                self._show_themed_notice("Cola vacía", "No quedan archivos para procesar.", kind="warning")
                 self._clear_subgroups()
                 return
 
@@ -1336,10 +1352,10 @@ class MediaProcessorMixin:
                 try:
                     os.makedirs(output_dir, exist_ok=True)
                 except Exception as exc:
-                    messagebox.showerror("Error de carpeta de salida", f"No se puede crear el directorio de salida:\n{output_dir}\nDetalle: {exc}")
+                    self._show_themed_notice("Error de carpeta de salida", f"No se puede crear el directorio de salida:\n{output_dir}\nDetalle: {exc}", kind="error")
                     return
             if not os.access(output_dir, os.W_OK):
-                messagebox.showerror("Error de permisos", f"El directorio de salida no tiene permisos de escritura:\n{output_dir}")
+                self._show_themed_notice("Error de permisos", f"El directorio de salida no tiene permisos de escritura:\n{output_dir}", kind="error")
                 return
 
         progreso = tk.Toplevel(self.root)
@@ -1434,7 +1450,7 @@ class MediaProcessorMixin:
     def verify_queue_files(self):
         archivos = list(self.lista.get(0, tk.END))
         if not archivos:
-            messagebox.showwarning("Sin archivos", "No hay archivos cargados")
+            self._show_themed_notice("Sin archivos", "No hay archivos cargados", kind="warning")
             return
 
         if hasattr(self, "ffprobe_cache"):
@@ -1600,6 +1616,8 @@ class MediaProcessorMixin:
                 self._record_activity("error", nombre_archivo, "Eliminar meta", err_txt, item_key=f"meta:{archivo}")
                 fail += 1
 
+            self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, not result))
+
         self._log_message("===== FIN ELIMINACIÓN METADATOS =====")
         self.msg_queue.put(("FINALIZADO", ok, fail, errores, fue_cancelado, archivos_exitosos))
         self.procesando = False
@@ -1607,17 +1625,17 @@ class MediaProcessorMixin:
 
     def strip_metadata(self):
         if self.procesando:
-            messagebox.showwarning("En curso", "Ya hay un proceso activo")
+            self._show_themed_notice("En curso", "Ya hay un proceso activo", kind="warning")
             return
         archivos = list(self.lista.get(0, tk.END))
         if not archivos:
-            messagebox.showerror("Error", "Agrega al menos un video")
+            self._show_themed_notice("Error", "Agrega al menos un video", kind="error")
             return
 
-        confirm = messagebox.askyesno(
+        confirm = self._show_themed_confirm(
             "Confirmar",
             f"Se eliminarán los metadatos en {len(archivos)} archivo(s).\nEsta acción modifica los originales.",
-            icon="warning",
+            kind="warning",
         )
         if not confirm:
             return
@@ -1741,6 +1759,8 @@ class MediaProcessorMixin:
                 self._record_activity("error", nombre_archivo, "Eliminar subs", err_txt, item_key=f"subs:{archivo}")
                 fail += 1
 
+            self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, not result))
+
         self._log_message("===== FIN ELIMINACIÓN DE SUBTÍTULOS =====")
         self.msg_queue.put(("FINALIZADO", ok, fail, errores, fue_cancelado, archivos_exitosos))
         self.procesando = False
@@ -1748,17 +1768,17 @@ class MediaProcessorMixin:
 
     def strip_subtitles(self):
         if self.procesando:
-            messagebox.showwarning("En curso", "Ya hay un proceso activo")
+            self._show_themed_notice("En curso", "Ya hay un proceso activo", kind="warning")
             return
         archivos = list(self.lista.get(0, tk.END))
         if not archivos:
-            messagebox.showerror("Error", "Agrega al menos un video")
+            self._show_themed_notice("Error", "Agrega al menos un video", kind="error")
             return
 
-        confirm = messagebox.askyesno(
+        confirm = self._show_themed_confirm(
             "Confirmar",
             f"Se eliminarán todos los subtítulos de {len(archivos)} archivo(s).\nEsta acción modifica los archivos originales.",
-            icon="warning",
+            kind="warning",
         )
         if not confirm:
             return
@@ -1774,9 +1794,9 @@ class MediaProcessorMixin:
 
     def cancel_processing(self):
         if not self.procesando:
-            messagebox.showinfo("Sin proceso", "No hay procesamiento activo", parent=self.root)
+            self._show_themed_notice("Sin proceso", "No hay procesamiento activo", kind="info", parent=self.root)
             return
-        if messagebox.askyesno("Cancelar todo", "¿Deseas cancelar el procesamiento actual y detener toda la cola de videos?", parent=self.root):
+        if self._show_themed_confirm("Cancelar todo", "¿Deseas cancelar el procesamiento actual y detener toda la cola de videos?", kind="warning", parent=self.root):
             self.cancelar_procesamiento = True
             self._clear_subgroups()
             proc = getattr(self, "proceso_actual", None)

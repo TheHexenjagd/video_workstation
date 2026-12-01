@@ -595,3 +595,122 @@ def attach_treeview_column_dividers(tree, get_color_fn=None):
     return update_dividers
 
 
+def show_themed_choice_dialog(
+    parent,
+    theme,
+    title,
+    header_title,
+    message,
+    choices,
+    header_subtitle="",
+    default_value=None,
+    badge_color_key="warning",
+    width=540,
+    height=260,
+):
+    """Show a modal themed dialog matching VW's card/RoundedButton style and return the chosen value."""
+    selected = [default_value]
+
+    dialog = tk.Toplevel(parent)
+    dialog.withdraw()
+    dialog.title(title)
+    dialog.resizable(False, False)
+    dialog.transient(parent)
+    dialog.grab_set()
+    try:
+        parent.attributes("-disabled", True)
+    except Exception:
+        pass
+
+    def _on_destroy(event):
+        if event.widget == dialog:
+            try:
+                if parent.winfo_exists():
+                    parent.attributes("-disabled", False)
+            except Exception:
+                pass
+
+    dialog.bind("<Destroy>", _on_destroy)
+    dialog.configure(bg=theme["bg_app"])
+
+    hdr_card = tk.Frame(dialog, bg=theme["bg_surface"], highlightthickness=1, highlightbackground=theme["border"])
+    hdr_card.pack(fill=tk.X, padx=16, pady=(12, 8))
+    hdr_in = tk.Frame(hdr_card, bg=theme["bg_surface"])
+    hdr_in.pack(fill=tk.X, padx=14, pady=10)
+    tk.Label(
+        hdr_in,
+        text="VW",
+        font=("Segoe UI", 12, "bold"),
+        bg=theme.get(badge_color_key, theme["warning"]),
+        fg="#FFFFFF",
+        padx=10,
+        anchor="center",
+    ).pack(side=tk.LEFT, fill=tk.Y)
+
+    hdr_txt = tk.Frame(hdr_in, bg=theme["bg_surface"])
+    hdr_txt.pack(side=tk.LEFT, padx=(10, 0), fill=tk.X, expand=True)
+    tk.Label(
+        hdr_txt,
+        text=header_title,
+        font=("Segoe UI", 10, "bold"),
+        bg=theme["bg_surface"],
+        fg=theme["fg_primary"],
+    ).pack(anchor=tk.W)
+    if header_subtitle:
+        tk.Label(
+            hdr_txt,
+            text=header_subtitle,
+            font=("Segoe UI", 8),
+            bg=theme["bg_surface"],
+            fg=theme["fg_muted"],
+        ).pack(anchor=tk.W, pady=(2, 0))
+
+    btm = tk.Frame(dialog, bg=theme["bg_app"])
+    btm.pack(side=tk.BOTTOM, fill=tk.X, padx=16, pady=(4, 14))
+
+    def _choose(val):
+        selected[0] = val
+        dialog.destroy()
+
+    style_map = {
+        "danger": (theme["btn_danger"], "#FFFFFF"),
+        "warning": (theme["btn_warning"], "#FFFFFF"),
+        "primary": (theme["btn_primary"], "#FFFFFF"),
+        "success": (theme["btn_success"], "#FFFFFF"),
+        "secondary": (theme["btn_secondary_bg"], theme["btn_secondary_fg"]),
+    }
+
+    btn_box = tk.Frame(btm, bg=theme["bg_app"])
+    btn_box.pack(anchor=tk.E)
+    for val, label, style_kind in choices:
+        bg_c, fg_c = style_map.get(style_kind, style_map["secondary"])
+        RoundedButton(
+            btn_box,
+            text=label,
+            command=lambda v=val: _choose(v),
+            bg=bg_c,
+            fg=fg_c,
+            font=("Segoe UI", 9, "bold"),
+            height=34,
+            padx=14,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
+    body_card = tk.Frame(dialog, bg=theme["bg_surface"], highlightthickness=1, highlightbackground=theme["border"])
+    body_card.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 8))
+    tk.Label(
+        body_card,
+        text=message,
+        font=("Segoe UI", 9),
+        bg=theme["bg_surface"],
+        fg=theme["fg_primary"],
+        justify=tk.LEFT,
+        anchor="nw",
+        wraplength=max(260, width - 64),
+    ).pack(fill=tk.BOTH, expand=True, padx=14, pady=12)
+
+    dialog.bind("<Escape>", lambda _e: _choose(default_value))
+    center_window(dialog, width, height, parent)
+    dialog.wait_window()
+    return selected[0]
+
+

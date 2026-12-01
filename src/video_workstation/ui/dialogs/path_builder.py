@@ -95,7 +95,7 @@ class PathBuilderDialogMixin:
                 self.cb_nombre_subcarpeta["values"] = curr
                 cb_presets["values"] = curr
                 presets_var.set(nuevo)
-                messagebox.showinfo("Preset Guardado", f"Se ha guardado el preset:\n{nuevo}", parent=dialog)
+                self._show_themed_notice("Preset Guardado", f"Se ha guardado el preset:\n{nuevo}", kind="info", parent=dialog)
 
         btn_add_preset = RoundedButton(
             presets_frame,
@@ -132,7 +132,7 @@ class PathBuilderDialogMixin:
                 else:
                     presets_var.set("")
                     patron_var.set("")
-                messagebox.showinfo("Preset Eliminado", "El preset seleccionado ha sido eliminado.", parent=dialog)
+                self._show_themed_notice("Preset Eliminado", "El preset seleccionado ha sido eliminado.", kind="info", parent=dialog)
 
         btn_del_preset = RoundedButton(
             presets_frame,

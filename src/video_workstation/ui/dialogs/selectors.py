@@ -10,7 +10,12 @@ from video_workstation.media.ffprobe import (
     is_hdr_video as _video_es_hdr,
 )
 from video_workstation.ui.theme import get_theme
-from video_workstation.ui.widgets import ModernCheckbutton, RoundedButton, center_window
+from video_workstation.ui.widgets import (
+    ModernCheckbutton,
+    RoundedButton,
+    center_window,
+    show_themed_choice_dialog,
+)
 
 
 class TrackSelectorDialogMixin:
@@ -173,18 +178,27 @@ class TrackSelectorDialogMixin:
             if self.cancelar_procesamiento:
                 return resultado
 
-            ans = messagebox.askyesnocancel(
-                "Cancelar proceso",
-                "¿Deseas cancelar todo el procesamiento?\n\n"
-                "Sí: Cancela toda la cola de videos.\n"
-                "No: Salta este archivo y continúa con el siguiente.\n"
-                "Cancelar: Vuelve a la selección de pistas.",
-                parent=self.root
+            ans = show_themed_choice_dialog(
+                self.root,
+                t,
+                title="Cancelar proceso - VW",
+                header_title="Selección de pistas cancelada",
+                header_subtitle=os.path.basename(filename),
+                message="Has cancelado la selección de pistas para este archivo.\n\n¿Cómo deseas continuar?",
+                choices=[
+                    ("volver", "Volver", "secondary"),
+                    ("omitir", "Omitir archivo", "warning"),
+                    ("cancelar", "Cancelar toda la cola", "danger"),
+                ],
+                default_value="volver",
+                badge_color_key="warning",
+                width=540,
+                height=245,
             )
-            if ans is True:
+            if ans == "cancelar":
                 self.cancelar_procesamiento = True
                 resultado["ok"] = False
-            elif ans is False:
+            elif ans == "omitir":
                 resultado["ok"] = False
             else:
                 if self.cancelar_procesamiento:
@@ -409,7 +423,7 @@ class TrackSelectorDialogMixin:
             sub_sel = [s for var, s in sub_vars if var.get()]
             if not aud_sel and not sub_sel:
                 if mostrar_alerta:
-                    messagebox.showwarning("Sin seleccion", "Selecciona al menos una pista", parent=dialog)
+                    self._show_themed_notice("Sin selección", "Selecciona al menos una pista", kind="warning", parent=dialog)
                 return False
 
             audio_indices = [s["index"] for s in aud_sel]
@@ -474,7 +488,7 @@ class TrackSelectorDialogMixin:
                 agregar(mostrar_alerta=False)
 
             if not combinaciones:
-                messagebox.showwarning("Sin pistas seleccionadas", "Selecciona al menos una pista de audio o subtítulo antes de aceptar.", parent=dialog)
+                self._show_themed_notice("Sin pistas seleccionadas", "Selecciona al menos una pista de audio o subtítulo antes de aceptar.", kind="warning", parent=dialog)
                 return
 
             resultado["ok"] = True
@@ -489,18 +503,20 @@ class TrackSelectorDialogMixin:
             aud_sel = [s for var, s in audio_vars if var.get()]
             sub_sel = [s for var, s in sub_vars if var.get()]
             if not combinaciones and (aud_sel or sub_sel):
-                if messagebox.askyesno(
+                if self._show_themed_confirm(
                     "Aplicar selección",
                     "Has marcado pistas para este video.\n\n¿Deseas aplicar esta selección y procesarlo?",
-                    parent=dialog
+                    kind="info",
+                    parent=dialog,
                 ):
                     aceptar()
                     return
             elif combinaciones:
-                if messagebox.askyesno(
+                if self._show_themed_confirm(
                     "Procesar versiones",
                     f"Tienes {len(combinaciones)} versión(es) configurada(s).\n\n¿Deseas procesar estas versiones?",
-                    parent=dialog
+                    kind="info",
+                    parent=dialog,
                 ):
                     resultado["ok"] = True
                     resultado["combinaciones"] = list(combinaciones)
@@ -518,19 +534,28 @@ class TrackSelectorDialogMixin:
             if self.cancelar_procesamiento or modo_previo:
                 return resultado
 
-            ans = messagebox.askyesnocancel(
-                "Cancelar proceso",
-                "¿Deseas cancelar todo el procesamiento?\n\n"
-                "Sí: Cancela toda la cola de videos.\n"
-                "No: Salta este archivo y continúa con el siguiente.\n"
-                "Cancelar: Vuelve a la selección de pistas.",
-                parent=self.root
+            ans = show_themed_choice_dialog(
+                self.root,
+                t,
+                title="Cancelar proceso - VW",
+                header_title="Selección de versiones cancelada",
+                header_subtitle=subgrupo_label or os.path.basename(filename),
+                message="Has cancelado la selección de versiones para este archivo.\n\n¿Cómo deseas continuar?",
+                choices=[
+                    ("volver", "Volver", "secondary"),
+                    ("omitir", "Omitir archivo", "warning"),
+                    ("cancelar", "Cancelar toda la cola", "danger"),
+                ],
+                default_value="volver",
+                badge_color_key="warning",
+                width=540,
+                height=245,
             )
-            if ans is True:
+            if ans == "cancelar":
                 self.cancelar_procesamiento = True
                 self._clear_subgroups()
                 resultado["ok"] = False
-            elif ans is False:
+            elif ans == "omitir":
                 resultado["ok"] = False
             else:
                 if self.cancelar_procesamiento:
