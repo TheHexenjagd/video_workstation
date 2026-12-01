@@ -446,6 +446,12 @@ class ModernCheckbutton(tk.Canvas):
             self.border_color = kw.pop("border")
         if "disabled_fg" in kw:
             self.disabled_fg = kw.pop("disabled_fg")
+        if "text" in kw:
+            self.text = kw.pop("text")
+            f_obj = tkfont.Font(font=self.font)
+            text_w = f_obj.measure(self.text)
+            self.width = self.box_size + 8 + text_w + 4
+            super().config(width=self.width)
         if "state" in kw:
             self.state = kw.pop("state")
             super().config(cursor="hand2" if self.state == tk.NORMAL else "arrow")

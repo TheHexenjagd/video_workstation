@@ -4,6 +4,7 @@ import os
 import unittest
 
 from video_workstation.ui.widgets import (
+    ModernCheckbutton,
     attach_treeview_column_dividers,
     center_window,
 )
@@ -213,6 +214,30 @@ class TestCenterWindow(unittest.TestCase):
                         json.loads(cfg.get("Queue", "lista_omitidos")),
                         [r"C:\Videos\50%_fail.mkv"],
                     )
+        finally:
+            root.destroy()
+
+
+class TestModernCheckbutton(unittest.TestCase):
+    def test_config_updates_text_and_state(self):
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            var = tk.BooleanVar(value=False)
+            cb = ModernCheckbutton(
+                root,
+                text="Hacer hardsub (Incrustar)",
+                variable=var,
+                state=tk.DISABLED,
+            )
+            initial_width = cb.width
+
+            cb.config(state=tk.NORMAL, text="Hacer hardsub (Desactivado: video HDR)")
+            self.assertEqual(cb.state, tk.NORMAL)
+            self.assertEqual(cb.text, "Hacer hardsub (Desactivado: video HDR)")
+            self.assertGreater(cb.width, initial_width)
         finally:
             root.destroy()
 
