@@ -213,6 +213,64 @@ class TestProcessorRemux(unittest.TestCase):
         self.assertIn("[vout]", cmd)
         self.assertNotIn("-vf", cmd)
 
+    def test_delete_source_file_respects_option_and_output_guard(self):
+        import os
+        import queue
+
+        proc = _DummyProcessor([])
+        proc.msg_queue = queue.Queue()
+        proc._invalidate_file_cache = lambda p: None
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = Path(tmpdir) / "episode.mkv"
+            src.write_bytes(b"video-data")
+
+            # Disabled: source file is preserved
+            proc.var_eliminar_origen = _DummyVar(False)
+            self.assertFalse(proc._maybe_delete_source_file(str(src)))
+            self.assertTrue(src.exists())
+
+            # Enabled, but source matches generated output: source file is preserved
+            proc.var_eliminar_origen = _DummyVar(True)
+            proc._last_generated_outputs = {os.path.normcase(os.path.abspath(src))}
+            self.assertFalse(proc._maybe_delete_source_file(str(src)))
+            self.assertTrue(src.exists())
+
+            # Enabled and distinct output: source file is deleted
+            proc._last_generated_outputs = {os.path.normcase(os.path.abspath(Path(tmpdir) / "episode.mp4"))}
+            self.assertTrue(proc._maybe_delete_source_file(str(src)))
+            self.assertFalse(src.exists())
+
+    def test_process_queue_worker_deletes_source_only_on_success(self):
+        import queue
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ok_src = Path(tmpdir) / "ok.mkv"
+            fail_src = Path(tmpdir) / "fail.mkv"
+            ok_src.write_bytes(b"ok")
+            fail_src.write_bytes(b"fail")
+
+            proc = _DummyProcessor([])
+            proc.var_eliminar_origen = _DummyVar(True)
+            proc.msg_queue = queue.Queue()
+            proc._invalidate_file_cache = lambda p: None
+            proc._ffprobe_info = lambda p: {"streams": []}
+            proc._get_language_signature = lambda info: "sig"
+            proc._clear_subgroups = lambda: None
+
+            def fake_strip(archivo, output_dir, errores):
+                if archivo == str(ok_src):
+                    proc._last_generated_outputs = {str(Path(tmpdir) / "out" / "ok.mp4")}
+                    return (1, 0)
+                errores.append((archivo, "boom"))
+                return (0, 1)
+
+            proc._strip_tracks_processing = fake_strip
+            proc._process_queue_worker([str(ok_src), str(fail_src)], str(Path(tmpdir) / "out"))
+
+            self.assertFalse(ok_src.exists())
+            self.assertTrue(fail_src.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

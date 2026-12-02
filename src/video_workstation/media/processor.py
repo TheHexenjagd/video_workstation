@@ -587,6 +587,7 @@ class MediaProcessorMixin:
 
         ok = 0
         fail = 0
+        self._last_generated_outputs = set()
         limpiar_meta = bool(self.var_eliminar_metadatos.get())
         meta_args = list(STRIP_METADATA_ARGS) if limpiar_meta else []
 
@@ -764,6 +765,7 @@ class MediaProcessorMixin:
 
                     if result.returncode == 0:
                         ok += 1
+                        self._last_generated_outputs.add(os.path.normcase(os.path.abspath(output_path)))
                         aud_langs = []
                         for idx in audio_indices:
                             s = next((st for st in info["streams"] if st.get("index") == idx), None)
@@ -1033,6 +1035,7 @@ class MediaProcessorMixin:
 
                 if result.returncode == 0:
                     ok += 1
+                    self._last_generated_outputs.add(os.path.normcase(os.path.abspath(output_path)))
                     aud_langs = []
                     for idx in audio_indices:
                         s = next((st for st in info["streams"] if st.get("index") == idx), None)
@@ -1249,6 +1252,43 @@ class MediaProcessorMixin:
 
         return True
 
+    def _maybe_delete_source_file(self, archivo):
+        """Delete the original source file after successful queue processing if enabled."""
+        var_eliminar = getattr(self, "var_eliminar_origen", None)
+        if not (var_eliminar and var_eliminar.get()):
+            return False
+        try:
+            src_norm = os.path.normcase(os.path.abspath(archivo))
+            generated = getattr(self, "_last_generated_outputs", set())
+            if src_norm in generated:
+                self._log_message(
+                    f"  -> Aviso: Se conserva el origen '{os.path.basename(archivo)}' porque coincide con el archivo de salida."
+                )
+                return False
+            if os.path.isfile(archivo):
+                os.remove(archivo)
+                self._invalidate_file_cache(archivo)
+                self._log_message(f"  -> Origen eliminado: {os.path.basename(archivo)}")
+                self._record_activity(
+                    "exito",
+                    os.path.basename(archivo),
+                    "Eliminar origen",
+                    "Archivo original eliminado tras procesar",
+                    item_key=f"del_src:{archivo}",
+                )
+                return True
+        except Exception as exc:
+            err_msg = f"No se pudo eliminar el origen '{os.path.basename(archivo)}': {exc}"
+            self._log_message(f"  -> Aviso: {err_msg}")
+            self._record_activity(
+                "aviso",
+                os.path.basename(archivo),
+                "Eliminar origen",
+                err_msg,
+                item_key=f"del_src:{archivo}",
+            )
+        return False
+
     def _process_queue_worker(self, archivos, output_dir):
         self.procesando = True
         self.cancelar_procesamiento = False
@@ -1303,6 +1343,9 @@ class MediaProcessorMixin:
             else:
                 tuvo_error = True
                 fail += 1
+
+            if not tuvo_error:
+                self._maybe_delete_source_file(archivo)
 
             self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, tuvo_error))
 

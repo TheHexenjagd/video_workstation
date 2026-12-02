@@ -41,6 +41,7 @@ DEFAULT_CONFIG = {
         "decod_hw": "Software",
         "preset": "medium",
         "eliminar_metadatos": "False",
+        "eliminar_origen": "False",
         "buscar_subtitulos_externos": "True",
         "tema": "light",
     },

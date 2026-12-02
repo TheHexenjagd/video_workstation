@@ -194,6 +194,8 @@ class VWSuite(
             self.config_ini["Options"]["usar_nvidia"] = str(self.gpu_acel_var.get() == "nvidia")
             self.config_ini["Options"]["preset"] = self.preset_var.get()
             self.config_ini["Options"]["eliminar_metadatos"] = str(self.var_eliminar_metadatos.get())
+            if hasattr(self, "var_eliminar_origen"):
+                self.config_ini["Options"]["eliminar_origen"] = str(self.var_eliminar_origen.get())
             if hasattr(self, "var_buscar_subtitulos_externos"):
                 self.config_ini["Options"]["buscar_subtitulos_externos"] = str(self.var_buscar_subtitulos_externos.get())
             if hasattr(self, "theme_var"):
@@ -304,22 +306,64 @@ class VWSuite(
             foreground=[("selected", t["tree_sel_fg"])],
         )
 
-        style.configure(
-            "Vertical.TScrollbar",
-            background=t["bg_subtle"],
-            troughcolor=t["bg_surface"],
-            arrowcolor=t["fg_muted"],
-            bordercolor=t["bg_surface"],
-            relief="flat",
-        )
-        style.configure(
-            "Horizontal.TScrollbar",
-            background=t["bg_subtle"],
-            troughcolor=t["bg_surface"],
-            arrowcolor=t["fg_muted"],
-            bordercolor=t["bg_surface"],
-            relief="flat",
-        )
+        thumb_bg = t["border_strong"]
+        thumb_active = t["fg_muted"]
+        thumb_disabled = t["border"]
+        trough_bg = t["bg_surface"]
+
+        for orient in ("Vertical", "Horizontal"):
+            style_name = f"{orient}.TScrollbar"
+            trough_sticky = "ns" if orient == "Vertical" else "we"
+            style.layout(
+                style_name,
+                [
+                    (
+                        f"{orient}.Scrollbar.trough",
+                        {
+                            "sticky": trough_sticky,
+                            "children": [
+                                (f"{orient}.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})
+                            ],
+                        },
+                    )
+                ],
+            )
+            style.configure(
+                style_name,
+                background=thumb_bg,
+                troughcolor=trough_bg,
+                bordercolor=trough_bg,
+                lightcolor=thumb_bg,
+                darkcolor=thumb_bg,
+                arrowcolor=t["fg_muted"],
+                arrowsize=10,
+                gripcount=0,
+                borderwidth=0,
+                relief="flat",
+            )
+            style.map(
+                style_name,
+                background=[
+                    ("disabled", thumb_disabled),
+                    ("pressed", thumb_active),
+                    ("active", thumb_active),
+                ],
+                lightcolor=[
+                    ("disabled", thumb_disabled),
+                    ("pressed", thumb_active),
+                    ("active", thumb_active),
+                ],
+                darkcolor=[
+                    ("disabled", thumb_disabled),
+                    ("pressed", thumb_active),
+                    ("active", thumb_active),
+                ],
+                bordercolor=[
+                    ("disabled", trough_bg),
+                    ("pressed", trough_bg),
+                    ("active", trough_bg),
+                ],
+            )
 
     def _create_menu(self):
         menubar = tk.Menu(self.root)
@@ -364,6 +408,9 @@ class VWSuite(
             value=self.config_ini.getboolean("Options", "eliminar_metadatos",
                   fallback=self.config_ini.getboolean("Options", "limpiar_metadatos", fallback=False))
         )
+        self.var_eliminar_origen = tk.BooleanVar(
+            value=self.config_ini.getboolean("Options", "eliminar_origen", fallback=False)
+        )
         self.var_buscar_subtitulos_externos = tk.BooleanVar(
             value=self.config_ini.getboolean("Options", "buscar_subtitulos_externos", fallback=True)
         )
@@ -378,6 +425,7 @@ class VWSuite(
             self.preset_var,
             self.salida_var,
             self.var_eliminar_metadatos,
+            self.var_eliminar_origen,
         ]:
             var.trace_add("write", self._update_config)
 
@@ -797,6 +845,23 @@ class VWSuite(
         chk_ext = ModernCheckbutton(r_chk, text="Incluir subs externos (.srt)", variable=self.var_buscar_subtitulos_externos, bg=t["bg_surface"], fg=t["fg_secondary"], activeforeground=t["fg_primary"], selectcolor=t["bg_input"], accent=t["accent"], border=t["border_strong"])
         chk_ext.pack(side=tk.LEFT)
         self._themed_checks.append((chk_ext, "bg_surface", "fg_secondary"))
+
+        r_chk2 = tk.Frame(col_enc, bg=t["bg_surface"])
+        r_chk2.pack(fill=tk.X, pady=(4, 0))
+        self._themed_frames.append((r_chk2, "bg_surface", None))
+        chk_del_orig = ModernCheckbutton(
+            r_chk2,
+            text="Eliminar archivo origen al finalizar",
+            variable=self.var_eliminar_origen,
+            bg=t["bg_surface"],
+            fg=t["fg_secondary"],
+            activeforeground=t["fg_primary"],
+            selectcolor=t["bg_input"],
+            accent=t["accent"],
+            border=t["border_strong"],
+        )
+        chk_del_orig.pack(side=tk.LEFT)
+        self._themed_checks.append((chk_del_orig, "bg_surface", "fg_secondary"))
 
         # === VISTA 2: OMITIDOS / ERRORES ===
         view_omitidos = tk.Frame(views_container, bg=t["bg_app"])
