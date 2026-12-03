@@ -919,6 +919,7 @@ class VWSuite(
         self._log_lock = threading.Lock()
         self.daily_logger = DailyLogger(LOGS_DIR)
         self._activity_items = {}
+        self._activity_history = {}
         self._act_ok = 0
         self._act_err = 0
 
@@ -972,8 +973,9 @@ class VWSuite(
         self._themed_frames.append((log_frame, "bg_surface", "border"))
 
         cols = ("estado", "video", "accion", "detalle")
-        self.activity_tree = ttk.Treeview(log_frame, columns=cols, show="headings", style="Activity.Treeview", height=16, takefocus=False)
+        self.activity_tree = ttk.Treeview(log_frame, columns=cols, show="tree headings", style="Activity.Treeview", height=16, takefocus=False)
         self.activity_tree.bind("<FocusIn>", lambda e: self.root.focus_set())
+        self.activity_tree.heading("#0", text="", anchor=tk.W)
         self.activity_tree.heading("estado", text="Estado", anchor=tk.W)
         self.activity_tree.heading("video", text="Video", anchor=tk.W)
         self.activity_tree.heading("accion", text="Proceso", anchor=tk.W)
@@ -987,6 +989,7 @@ class VWSuite(
         }
         self._activity_col_natural_widths = dict(self._activity_col_base_widths)
 
+        self.activity_tree.column("#0", width=28, minwidth=28, anchor=tk.W, stretch=False)
         self.activity_tree.column("estado", width=80, minwidth=65, anchor=tk.W, stretch=False)
         self.activity_tree.column("video", width=120, minwidth=80, anchor=tk.W, stretch=False)
         self.activity_tree.column("accion", width=100, minwidth=80, anchor=tk.W, stretch=False)
@@ -1022,7 +1025,7 @@ class VWSuite(
                 return
 
             vals = self.activity_tree.item(row_id, "values")
-            if not vals or col_index >= len(vals):
+            if not vals or col_index < 0 or col_index >= len(vals):
                 _ocultar_tooltip()
                 return
 
@@ -1430,8 +1433,12 @@ class VWSuite(
         tag = estado if estado in etiquetas else "procesando"
         valores = (estado_txt, video, accion, detalle)
 
-        if item_key and item_key in self._activity_items:
-            item_id = self._activity_items[item_key]
+        video_key = str(video).strip() if video else (item_key or "")
+        if not hasattr(self, "_activity_history"):
+            self._activity_history = {}
+
+        if video_key and video_key in self._activity_items:
+            item_id = self._activity_items[video_key]
             prev_tags = self.activity_tree.item(item_id, "tags")
             if "exito" in prev_tags:
                 self._act_ok = max(0, self._act_ok - 1)
@@ -1439,9 +1446,19 @@ class VWSuite(
                 self._act_err = max(0, self._act_err - 1)
             self.activity_tree.item(item_id, values=valores, tags=(tag,))
         else:
-            item_id = self.activity_tree.insert("", tk.END, values=valores, tags=(tag,))
-            if item_key:
-                self._activity_items[item_key] = item_id
+            item_id = self.activity_tree.insert("", tk.END, values=valores, tags=(tag,), open=False)
+            if video_key:
+                self._activity_items[video_key] = item_id
+
+        history = self._activity_history.setdefault(video_key, [])
+        if valores not in {h[0] for h in history}:
+            history.append((valores, tag))
+
+        if len(history) > 1:
+            existing_children = self.activity_tree.get_children(item_id)
+            if len(existing_children) < len(history):
+                for h_vals, h_tag in history[len(existing_children):]:
+                    self.activity_tree.insert(item_id, tk.END, values=h_vals, tags=(h_tag,))
 
         if estado == "exito":
             self._act_ok += 1
@@ -1475,8 +1492,9 @@ class VWSuite(
             return
         try:
             avail_w = self.activity_tree.winfo_width()
+            tree_col_w = int(self.activity_tree.column("#0", "width")) if "tree" in str(self.activity_tree.cget("show")) else 0
             nat = self._activity_col_natural_widths
-            fixed_sum = nat["estado"] + nat["video"] + nat["accion"]
+            fixed_sum = tree_col_w + nat["estado"] + nat["video"] + nat["accion"]
             total_nat = fixed_sum + nat["detalle"]
 
             target_widths = dict(nat)
@@ -1674,6 +1692,8 @@ class VWSuite(
     def _clear_log_and_progress(self, status):
         self.activity_tree.delete(*self.activity_tree.get_children())
         self._activity_items = {}
+        self._activity_history = {}
+        self._activity_history = {}
         if hasattr(self, "_activity_col_base_widths"):
             self._activity_col_natural_widths = dict(self._activity_col_base_widths)
             self._reflow_activity_columns()

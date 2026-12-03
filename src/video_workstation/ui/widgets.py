@@ -551,6 +551,8 @@ def attach_treeview_column_dividers(tree, get_color_fn=None):
                 cols = list(tree["columns"])
             else:
                 cols = list(display_cols)
+            if "tree" in str(tree.cget("show")):
+                cols = ["#0"] + cols
 
             needed = max(0, len(cols) - 1)
             while len(dividers) < needed:

@@ -354,6 +354,47 @@ class TestQueueLiveUpdates(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_activity_tree_groups_by_video_and_keeps_distinct_dropdown_history(self):
+        import tkinter as tk
+        import tkinter.ttk as ttk
+        from video_workstation.ui.app import VWSuite
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = VWSuite.__new__(VWSuite)
+            app.activity_tree = ttk.Treeview(
+                root,
+                columns=("estado", "video", "accion", "detalle"),
+                show="tree headings",
+            )
+            app._activity_items = {}
+            app._activity_history = {}
+            app._act_ok = 0
+            app._act_err = 0
+            app.activity_summary_label = tk.Label(root)
+            app._activity_col_natural_widths = {"estado": 80, "video": 120, "accion": 100, "detalle": 120}
+
+            app._update_activity_ui("procesando", "ep01.mkv", "Remux (SPA)", "Multiplexando pistas...", item_key="combo:1")
+            app._update_activity_ui("exito", "ep01.mkv", "Remux (SPA)", "Carpeta: S01 | Sin metadatos", item_key="combo:1")
+            # Duplicate state should not create a duplicate child row
+            app._update_activity_ui("exito", "ep01.mkv", "Remux (SPA)", "Carpeta: S01 | Sin metadatos", item_key="combo:1")
+            app._update_activity_ui("exito", "ep01.mkv", "Eliminar origen", "Archivo original eliminado tras procesar", item_key="del_src:1")
+
+            top_rows = app.activity_tree.get_children("")
+            self.assertEqual(len(top_rows), 1)
+            parent_id = top_rows[0]
+            self.assertEqual(
+                tuple(app.activity_tree.item(parent_id, "values")),
+                ("Éxito", "ep01.mkv", "Eliminar origen", "Archivo original eliminado tras procesar"),
+            )
+            children = app.activity_tree.get_children(parent_id)
+            self.assertEqual(len(children), 3)
+            self.assertEqual(app._act_ok, 1)
+            self.assertEqual(app._act_err, 0)
+        finally:
+            root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()
