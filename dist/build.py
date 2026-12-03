@@ -92,6 +92,40 @@ def verify_and_handle_dependencies(auto_confirm=False):
         print(f"[ERROR] No se pudo instalar PyInstaller: {e}")
         sys.exit(1)
 
+def ensure_app_not_running(binary_name):
+    """Detecta si el ejecutable compilado esta en ejecucion y detiene el build con aviso."""
+    is_running = False
+    if sys.platform == "win32":
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {binary_name}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            is_running = binary_name.lower() in (res.stdout or "").lower()
+        except Exception as e:
+            print(f"[!] Advertencia al verificar procesos activos: {e}")
+    else:
+        try:
+            res = subprocess.run(
+                ["pgrep", "-x", binary_name],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            is_running = res.returncode == 0 and bool(res.stdout.strip())
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"[!] Advertencia al verificar procesos activos: {e}")
+
+    if is_running:
+        print(f"\n[ERROR] Se detecto una instancia de {binary_name} en ejecucion.")
+        print("        Cierra la aplicacion manualmente antes de compilar para evitar")
+        print("        perdida de datos o interrumpir procesos activos.")
+        sys.exit(1)
+
 def main():
     print("=======================================================")
     print("   Generador de Ejecutable - Video Workstation (VW)")
@@ -195,6 +229,7 @@ VSVersionInfo(
     # 6. Limpiar compilaciones anteriores en dist/
     exe_name = f"VW_v{version}"
     binary_name = f"{exe_name}.exe" if is_windows else exe_name
+    ensure_app_not_running(binary_name)
     final_exe_path = os.path.join(dist_dir, binary_name)
     if os.path.exists(final_exe_path):
         try:
