@@ -555,10 +555,12 @@ class MediaProcessorMixin:
         hdr_tag = " | HDR" if (len(firma) > 2 and firma[2]) else ""
         subgrupo_label = f"Subgrupo {subgrupo_num} (Audio: {audio_langs_str} | Subs: {sub_langs_str}{hdr_tag})"
 
+        subgrupo_archivos = getattr(self, "subgrupos_archivos", {}).get(firma) or [filename]
+
         self._log_message(f"  -> Abriendo selección de versiones para el {subgrupo_label}...")
 
         q = queue.Queue()
-        self.msg_queue.put(("SELECTOR_COMBINACIONES", info, filename, subgrupo_label, q))
+        self.msg_queue.put(("SELECTOR_COMBINACIONES", info, filename, subgrupo_label, subgrupo_archivos, q))
         try:
             r = q.get(timeout=300)
         except queue.Empty:
@@ -1130,6 +1132,10 @@ class MediaProcessorMixin:
             self.subgrupos.clear()
         else:
             self.subgrupos = {}
+        if hasattr(self, "subgrupos_archivos"):
+            self.subgrupos_archivos.clear()
+        else:
+            self.subgrupos_archivos = {}
         if hasattr(self, "combinaciones_por_grupo"):
             self.combinaciones_por_grupo.clear()
         else:
@@ -1169,8 +1175,11 @@ class MediaProcessorMixin:
 
         if not hasattr(self, "subgrupos") or forzar_reconfiguracion:
             self.subgrupos = {}
+        if not hasattr(self, "subgrupos_archivos") or forzar_reconfiguracion:
+            self.subgrupos_archivos = {}
         for sg in subgrupos_list:
             self.subgrupos[sg["firma"]] = sg["num"]
+            self.subgrupos_archivos[sg["firma"]] = list(sg["archivos"])
 
         pendientes = [sg for sg in subgrupos_list if sg["firma"] not in self.combinaciones_por_grupo]
         if not pendientes:
@@ -1202,7 +1211,8 @@ class MediaProcessorMixin:
                     sample_info,
                     sample_archivo,
                     subgrupo_label=subgrupo_label,
-                    modo_previo=True
+                    modo_previo=True,
+                    subgrupo_archivos=sg["archivos"],
                 )
                 if r.get("ok") and r.get("combinaciones"):
                     self.combinaciones_por_grupo[firma] = [
@@ -1298,6 +1308,7 @@ class MediaProcessorMixin:
 
         if not hasattr(self, "subgrupos") or not self.subgrupos:
             self.subgrupos = {}
+            self.subgrupos_archivos = {}
             subgrupo_counter = 1
             for archivo in archivos:
                 info = self._ffprobe_info(archivo)
@@ -1305,7 +1316,11 @@ class MediaProcessorMixin:
                     firma = self._get_language_signature(info)
                     if firma not in self.subgrupos:
                         self.subgrupos[firma] = subgrupo_counter
+                        self.subgrupos_archivos[firma] = []
                         subgrupo_counter += 1
+                    self.subgrupos_archivos[firma].append(archivo)
+        elif not hasattr(self, "subgrupos_archivos"):
+            self.subgrupos_archivos = {}
 
         ok = 0
         fail = 0

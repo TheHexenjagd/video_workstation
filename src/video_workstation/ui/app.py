@@ -117,6 +117,7 @@ class VWSuite(
         self.pistas_config = {"audio_tag": None, "subtitle_tag": None, "aplicar_a_todos": False}
         self.combinaciones_a_aplicar = {"combinaciones": [], "aplicar_a_todos": False}
         self.subgrupos = {}
+        self.subgrupos_archivos = {}
         self.combinaciones_por_grupo = {}
 
         self.ffprobe_cache = {}
@@ -1600,11 +1601,22 @@ class VWSuite(
                         else:
                             q.put(self._show_track_selector(info, filename))
                     elif msg[0] == "SELECTOR_COMBINACIONES":
-                        _, info, filename, subgrupo_label, q = msg
+                        if len(msg) >= 6:
+                            _, info, filename, subgrupo_label, subgrupo_archivos, q = msg
+                        else:
+                            _, info, filename, subgrupo_label, q = msg
+                            subgrupo_archivos = None
                         if self.cancelar_procesamiento:
                             q.put({"ok": False, "combinaciones": [], "aplicar_todos": False})
                         else:
-                            q.put(self._show_combination_selector(info, filename, subgrupo_label))
+                            q.put(
+                                self._show_combination_selector(
+                                    info,
+                                    filename,
+                                    subgrupo_label,
+                                    subgrupo_archivos=subgrupo_archivos,
+                                )
+                            )
         except queue.Empty:
             pass
 

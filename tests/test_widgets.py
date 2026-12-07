@@ -395,6 +395,81 @@ class TestQueueLiveUpdates(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_format_group_file_entries_disambiguates_duplicates(self):
+        from video_workstation.ui.dialogs.selectors import TrackSelectorDialogMixin
+
+        entries = TrackSelectorDialogMixin._format_group_file_entries([
+            r"C:\series\S01\ep01.mkv",
+            r"C:\series\S02\ep01.mkv",
+            r"C:\series\S02\ep02.mkv",
+        ])
+        self.assertEqual(
+            [label for label, _ in entries],
+            ["1. S01/ep01.mkv", "2. S02/ep01.mkv", "3. ep02.mkv"],
+        )
+
+    def test_combination_selector_displays_group_count_and_file_list(self):
+        import tkinter as tk
+        from video_workstation.ui.app import VWSuite
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = VWSuite.__new__(VWSuite)
+            app.root = root
+            app.theme_var = tk.StringVar(value="light")
+            app.cancelar_procesamiento = False
+            app._clear_subgroups = lambda: None
+
+            info = {
+                "streams": [
+                    {"index": 0, "codec_type": "video", "codec_name": "hevc"},
+                    {"index": 1, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "jpn"}},
+                    {"index": 2, "codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "eng", "title": "English"}},
+                ]
+            }
+            archivos = [
+                r"C:\videos\ep01.mkv",
+                r"C:\videos\ep02.mkv",
+                r"C:\videos\ep03.mkv",
+            ]
+
+            captured = {}
+
+            def _inspect_and_close():
+                toplevels = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+                self.assertEqual(len(toplevels), 1)
+                dlg = toplevels[0]
+
+                def _walk(widget):
+                    out = [widget]
+                    for child in widget.winfo_children():
+                        out.extend(_walk(child))
+                    return out
+
+                widgets = _walk(dlg)
+                labels = [w.cget("text") for w in widgets if isinstance(w, tk.Label)]
+                listboxes = [w for w in widgets if isinstance(w, tk.Listbox)]
+                captured["labels"] = labels
+                captured["files_items"] = list(listboxes[0].get(0, tk.END))
+                app.cancelar_procesamiento = True
+                dlg.destroy()
+
+            root.after(80, _inspect_and_close)
+            app._show_combination_selector(
+                info,
+                archivos[0],
+                subgrupo_label="Subgrupo 1 de 2 (3 archivos) | Audio: JPN | Subs: ENG",
+                modo_previo=True,
+                subgrupo_archivos=archivos,
+            )
+
+            self.assertIn("3 archivos", captured["labels"])
+            self.assertIn("Archivos en este grupo (3)", captured["labels"])
+            self.assertEqual(captured["files_items"], ["1. ep01.mkv", "2. ep02.mkv", "3. ep03.mkv"])
+        finally:
+            root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()
