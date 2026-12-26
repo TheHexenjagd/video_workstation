@@ -395,6 +395,51 @@ class TestQueueLiveUpdates(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_activity_tree_separates_same_basename_with_distinct_group_keys(self):
+        import tkinter as tk
+        import tkinter.ttk as ttk
+        from video_workstation.ui.app import VWSuite
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = VWSuite.__new__(VWSuite)
+            app.activity_tree = ttk.Treeview(
+                root,
+                columns=("estado", "video", "accion", "detalle"),
+                show="tree headings",
+            )
+            app._activity_items = {}
+            app._activity_history = {}
+            app._act_ok = 0
+            app._act_err = 0
+            app.activity_summary_label = tk.Label(root)
+            app._activity_col_natural_widths = {"estado": 80, "video": 120, "accion": 100, "detalle": 120}
+
+            src_a = r"c:\videos\smile\01.mp4"
+            src_b = r"c:\videos\ted 2\01.mp4"
+            app._update_activity_ui("exito", "01.mp4", "Remux (SPA)", "Carpeta: Smile | Sin metadatos", item_key=f"combo:{src_a}", group_key=src_a)
+            app._update_activity_ui("exito", "01.mp4", "Eliminar origen", "Archivo original eliminado tras procesar", item_key=f"del_src:{src_a}", group_key=src_a)
+            app._update_activity_ui("exito", "01.mp4", "Remux (SPA)", "Carpeta: Ted 2 | Sin metadatos", item_key=f"combo:{src_b}", group_key=src_b)
+            app._update_activity_ui("aviso", "01.mp4", "Eliminar origen", "Acceso denegado", item_key=f"del_src:{src_b}", group_key=src_b)
+
+            top_rows = app.activity_tree.get_children("")
+            self.assertEqual(len(top_rows), 2)
+            self.assertEqual(
+                tuple(app.activity_tree.item(top_rows[0], "values")),
+                ("Éxito", "01.mp4", "Eliminar origen", "Archivo original eliminado tras procesar"),
+            )
+            self.assertEqual(
+                tuple(app.activity_tree.item(top_rows[1], "values")),
+                ("Aviso", "01.mp4", "Eliminar origen", "Acceso denegado"),
+            )
+            self.assertEqual(len(app.activity_tree.get_children(top_rows[0])), 2)
+            self.assertEqual(len(app.activity_tree.get_children(top_rows[1])), 2)
+            self.assertEqual(app._act_ok, 1)
+            self.assertEqual(app._act_err, 0)
+        finally:
+            root.destroy()
+
     def test_format_group_file_entries_disambiguates_duplicates(self):
         from video_workstation.ui.dialogs.selectors import TrackSelectorDialogMixin
 

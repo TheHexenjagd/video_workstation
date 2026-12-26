@@ -42,6 +42,7 @@ DEFAULT_CONFIG = {
         "preset": "medium",
         "eliminar_metadatos": "False",
         "eliminar_origen": "False",
+        "modo_eliminar_origen": "conservar",
         "buscar_subtitulos_externos": "True",
         "tema": "light",
     },

@@ -39,6 +39,7 @@ from video_workstation.utils.binaries import (
     resolve_binary_path,
 )
 from video_workstation.utils.downloader import download_ffmpeg_tools
+from video_workstation.utils.trash import move_to_trash
 
 
 def resolve_app_binary(binary_name):
@@ -629,7 +630,7 @@ class MediaProcessorMixin:
                     status = self.gpus_status.get(gpu, (False, "No disponible"))
                     err_msg = f"El codificador {gpu.upper()} no está disponible. Detalle: {status[1]}"
                     self._log_message(f"Error: {err_msg}. Saltando hardsub.")
-                    self._record_activity("error", os.path.basename(input_file), f"Hardsub ({label})", err_msg, item_key=f"combo:{output_path}")
+                    self._record_activity("error", os.path.basename(input_file), f"Hardsub ({label})", err_msg, item_key=f"combo:{output_path}", group_key=os.path.normcase(os.path.abspath(input_file)))
                     errores.append((input_file, f"Versión '{label}': {err_msg}"))
                     fail += 1
                     continue
@@ -670,7 +671,7 @@ class MediaProcessorMixin:
                                     err_detail = f" Detalle: {' '.join(lines_err[-2:])}"
                             err_msg = f"Fallo al extraer/procesar subtítulo de la versión '{label}'.{err_detail}"
                             self._log_message(err_msg)
-                            self._record_activity("error", os.path.basename(input_file), f"Hardsub ({label})", err_msg, item_key=f"combo:{output_path}")
+                            self._record_activity("error", os.path.basename(input_file), f"Hardsub ({label})", err_msg, item_key=f"combo:{output_path}", group_key=os.path.normcase(os.path.abspath(input_file)))
                             errores.append((input_file, f"Versión '{label}': {err_msg}"))
                             fail += 1
                             continue
@@ -733,7 +734,7 @@ class MediaProcessorMixin:
                         ]
 
                     cmd = _build_encode_cmd(hwaccel_opts)
-                    self._record_activity("procesando", os.path.basename(input_file), f"Hardsub ({label})", "Incrustando subtítulos...", item_key=f"combo:{output_path}")
+                    self._record_activity("procesando", os.path.basename(input_file), f"Hardsub ({label})", "Incrustando subtítulos...", item_key=f"combo:{output_path}", group_key=os.path.normcase(os.path.abspath(input_file)))
                     result = self._run_subprocess_cancellable(cmd)
 
                     fallback_hw = False
@@ -754,6 +755,7 @@ class MediaProcessorMixin:
                             f"Hardsub ({label})",
                             f"Reintentando en Software (falló {hw_label})...",
                             item_key=f"combo:{output_path}",
+                            group_key=os.path.normcase(os.path.abspath(input_file)),
                         )
                         if output_path.exists():
                             try:
@@ -812,6 +814,7 @@ class MediaProcessorMixin:
                             detalle_act,
                             item_key=f"combo:{output_path}",
                             log_extra=extra_info,
+                            group_key=os.path.normcase(os.path.abspath(input_file)),
                         )
                     else:
                         if output_path.exists():
@@ -828,7 +831,7 @@ class MediaProcessorMixin:
                         if fallback_hw:
                             err_msg += f" (También falló en fallback Software)"
                         self._log_message(err_msg)
-                        self._record_activity("error", os.path.basename(input_file), f"Hardsub ({label})", err_msg, item_key=f"combo:{output_path}")
+                        self._record_activity("error", os.path.basename(input_file), f"Hardsub ({label})", err_msg, item_key=f"combo:{output_path}", group_key=os.path.normcase(os.path.abspath(input_file)))
                         errores.append((input_file, f"Versión '{label}': {err_msg}"))
                         fail += 1
                 finally:
@@ -963,7 +966,7 @@ class MediaProcessorMixin:
                 try:
                     cmd = _build_remux_cmd(include_subs=bool(sub_incluir))
 
-                    self._record_activity("procesando", os.path.basename(input_file), f"Remux ({label})", "Multiplexando pistas...", item_key=f"combo:{output_path}")
+                    self._record_activity("procesando", os.path.basename(input_file), f"Remux ({label})", "Multiplexando pistas...", item_key=f"combo:{output_path}", group_key=os.path.normcase(os.path.abspath(input_file)))
                     result = self._run_subprocess_cancellable(cmd)
 
                     if result.returncode != 0 and sub_incluir and not self.cancelar_procesamiento:
@@ -986,6 +989,7 @@ class MediaProcessorMixin:
                             f"Remux ({label})",
                             "Recodificando pistas incompatibles a H.264/AAC...",
                             item_key=f"combo:{output_path}",
+                            group_key=os.path.normcase(os.path.abspath(input_file)),
                         )
                         gpu_var = getattr(self, "gpu_acel_var", None)
                         gpu = gpu_var.get() if gpu_var is not None else "cpu"
@@ -1073,6 +1077,7 @@ class MediaProcessorMixin:
                             "Subtítulos": subs_info,
                             "Metadatos": "Eliminados" if limpiar_meta else "Conservados",
                         },
+                        group_key=os.path.normcase(os.path.abspath(input_file)),
                     )
                 else:
                     if output_path.exists():
@@ -1087,7 +1092,7 @@ class MediaProcessorMixin:
                             err_detail = f" Detalle: {' '.join(lines[-2:])}"
                     err_msg = f"Error de FFmpeg al copiar/remuxear la versión (código de salida: {result.returncode}).{err_detail}"
                     self._log_message(err_msg)
-                    self._record_activity("error", os.path.basename(input_file), f"Remux ({label})", err_msg, item_key=f"combo:{output_path}")
+                    self._record_activity("error", os.path.basename(input_file), f"Remux ({label})", err_msg, item_key=f"combo:{output_path}", group_key=os.path.normcase(os.path.abspath(input_file)))
                     errores.append((input_file, f"Versión '{label}': {err_msg}"))
                     fail += 1
 
@@ -1262,10 +1267,22 @@ class MediaProcessorMixin:
 
         return True
 
-    def _maybe_delete_source_file(self, archivo):
-        """Delete the original source file after successful queue processing if enabled."""
+    def _get_source_delete_mode(self):
+        """Return 'conservar', 'papelera', or 'permanente'."""
+        var_modo = getattr(self, "var_modo_eliminar_origen", None)
+        if var_modo is not None:
+            modo = str(var_modo.get()).strip().lower()
+            if modo in ("conservar", "papelera", "permanente"):
+                return modo
         var_eliminar = getattr(self, "var_eliminar_origen", None)
-        if not (var_eliminar and var_eliminar.get()):
+        if var_eliminar and var_eliminar.get():
+            return "papelera"
+        return "conservar"
+
+    def _maybe_delete_source_file(self, archivo):
+        """Delete or trash the original source file after successful queue processing if enabled."""
+        modo = self._get_source_delete_mode()
+        if modo == "conservar":
             return False
         try:
             src_norm = os.path.normcase(os.path.abspath(archivo))
@@ -1276,19 +1293,28 @@ class MediaProcessorMixin:
                 )
                 return False
             if os.path.isfile(archivo):
-                os.remove(archivo)
+                if modo == "permanente":
+                    os.remove(archivo)
+                    msg_log = f"  -> Origen eliminado permanentemente: {os.path.basename(archivo)}"
+                    msg_det = "Archivo original eliminado permanentemente tras procesar"
+                else:
+                    move_to_trash(archivo)
+                    msg_log = f"  -> Origen enviado a la papelera: {os.path.basename(archivo)}"
+                    msg_det = "Archivo original enviado a la papelera tras procesar"
                 self._invalidate_file_cache(archivo)
-                self._log_message(f"  -> Origen eliminado: {os.path.basename(archivo)}")
+                self._log_message(msg_log)
                 self._record_activity(
                     "exito",
                     os.path.basename(archivo),
                     "Eliminar origen",
-                    "Archivo original eliminado tras procesar",
+                    msg_det,
                     item_key=f"del_src:{archivo}",
+                    group_key=src_norm,
                 )
                 return True
         except Exception as exc:
-            err_msg = f"No se pudo eliminar el origen '{os.path.basename(archivo)}': {exc}"
+            accion_err = "eliminar permanentemente" if modo == "permanente" else "enviar a la papelera"
+            err_msg = f"No se pudo {accion_err} el origen '{os.path.basename(archivo)}': {exc}"
             self._log_message(f"  -> Aviso: {err_msg}")
             self._record_activity(
                 "aviso",
@@ -1296,6 +1322,7 @@ class MediaProcessorMixin:
                 "Eliminar origen",
                 err_msg,
                 item_key=f"del_src:{archivo}",
+                group_key=os.path.normcase(os.path.abspath(archivo)),
             )
         return False
 
@@ -1657,7 +1684,7 @@ class MediaProcessorMixin:
             self.msg_queue.put(("PROGRESO", i, total))
             nombre_archivo = os.path.basename(archivo)
             self._log_message(f"Eliminando metadatos {i}/{total}: {nombre_archivo}")
-            self._record_activity("procesando", nombre_archivo, "Eliminar meta", "Limpiando metadatos...", item_key=f"meta:{archivo}")
+            self._record_activity("procesando", nombre_archivo, "Eliminar meta", "Limpiando metadatos...", item_key=f"meta:{archivo}", group_key=os.path.normcase(os.path.abspath(archivo)))
             result = self._strip_file_metadata(archivo, errores)
 
             if self.cancelar_procesamiento:
@@ -1667,11 +1694,11 @@ class MediaProcessorMixin:
 
             if result:
                 archivos_exitosos.append(archivo)
-                self._record_activity("exito", nombre_archivo, "Eliminar meta", "Metadatos eliminados", item_key=f"meta:{archivo}")
+                self._record_activity("exito", nombre_archivo, "Eliminar meta", "Metadatos eliminados", item_key=f"meta:{archivo}", group_key=os.path.normcase(os.path.abspath(archivo)))
                 ok += 1
             else:
                 err_txt = next((e[1] for e in reversed(errores) if e[0] == archivo), "Error al limpiar metadatos")
-                self._record_activity("error", nombre_archivo, "Eliminar meta", err_txt, item_key=f"meta:{archivo}")
+                self._record_activity("error", nombre_archivo, "Eliminar meta", err_txt, item_key=f"meta:{archivo}", group_key=os.path.normcase(os.path.abspath(archivo)))
                 fail += 1
 
             self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, not result))
@@ -1800,7 +1827,7 @@ class MediaProcessorMixin:
             self.msg_queue.put(("PROGRESO", i, total))
             nombre_archivo = os.path.basename(archivo)
             self._log_message(f"Eliminando subs {i}/{total}: {nombre_archivo}")
-            self._record_activity("procesando", nombre_archivo, "Eliminar subs", "Eliminando subtítulos...", item_key=f"subs:{archivo}")
+            self._record_activity("procesando", nombre_archivo, "Eliminar subs", "Eliminando subtítulos...", item_key=f"subs:{archivo}", group_key=os.path.normcase(os.path.abspath(archivo)))
             result = self._strip_file_subtitles(archivo, errores)
 
             if self.cancelar_procesamiento:
@@ -1810,11 +1837,11 @@ class MediaProcessorMixin:
 
             if result:
                 archivos_exitosos.append(archivo)
-                self._record_activity("exito", nombre_archivo, "Eliminar subs", "Subtítulos eliminados", item_key=f"subs:{archivo}")
+                self._record_activity("exito", nombre_archivo, "Eliminar subs", "Subtítulos eliminados", item_key=f"subs:{archivo}", group_key=os.path.normcase(os.path.abspath(archivo)))
                 ok += 1
             else:
                 err_txt = next((e[1] for e in reversed(errores) if e[0] == archivo), "Error al eliminar subtítulos")
-                self._record_activity("error", nombre_archivo, "Eliminar subs", err_txt, item_key=f"subs:{archivo}")
+                self._record_activity("error", nombre_archivo, "Eliminar subs", err_txt, item_key=f"subs:{archivo}", group_key=os.path.normcase(os.path.abspath(archivo)))
                 fail += 1
 
             self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, not result))

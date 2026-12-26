@@ -216,6 +216,7 @@ class TestProcessorRemux(unittest.TestCase):
     def test_delete_source_file_respects_option_and_output_guard(self):
         import os
         import queue
+        from unittest.mock import patch
 
         proc = _DummyProcessor([])
         proc.msg_queue = queue.Queue()
@@ -225,24 +226,33 @@ class TestProcessorRemux(unittest.TestCase):
             src = Path(tmpdir) / "episode.mkv"
             src.write_bytes(b"video-data")
 
-            # Disabled: source file is preserved
-            proc.var_eliminar_origen = _DummyVar(False)
-            self.assertFalse(proc._maybe_delete_source_file(str(src)))
-            self.assertTrue(src.exists())
+            with patch("video_workstation.media.processor.move_to_trash") as mock_trash:
+                # Disabled: source file is preserved
+                proc.var_eliminar_origen = _DummyVar(False)
+                self.assertFalse(proc._maybe_delete_source_file(str(src)))
+                mock_trash.assert_not_called()
 
-            # Enabled, but source matches generated output: source file is preserved
-            proc.var_eliminar_origen = _DummyVar(True)
-            proc._last_generated_outputs = {os.path.normcase(os.path.abspath(src))}
-            self.assertFalse(proc._maybe_delete_source_file(str(src)))
-            self.assertTrue(src.exists())
+                # Enabled, but source matches generated output: source file is preserved
+                proc.var_eliminar_origen = _DummyVar(True)
+                proc._last_generated_outputs = {os.path.normcase(os.path.abspath(src))}
+                self.assertFalse(proc._maybe_delete_source_file(str(src)))
+                mock_trash.assert_not_called()
 
-            # Enabled and distinct output: source file is deleted
-            proc._last_generated_outputs = {os.path.normcase(os.path.abspath(Path(tmpdir) / "episode.mp4"))}
-            self.assertTrue(proc._maybe_delete_source_file(str(src)))
-            self.assertFalse(src.exists())
+                # Enabled and distinct output: source file is sent to Recycle Bin
+                proc._last_generated_outputs = {os.path.normcase(os.path.abspath(Path(tmpdir) / "episode.mp4"))}
+                self.assertTrue(proc._maybe_delete_source_file(str(src)))
+                mock_trash.assert_called_once_with(str(src))
+
+                # Permanent mode deletes directly without calling move_to_trash
+                mock_trash.reset_mock()
+                proc.var_modo_eliminar_origen = _DummyVar("permanente")
+                self.assertTrue(proc._maybe_delete_source_file(str(src)))
+                mock_trash.assert_not_called()
+                self.assertFalse(src.exists())
 
     def test_process_queue_worker_deletes_source_only_on_success(self):
         import queue
+        from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as tmpdir:
             ok_src = Path(tmpdir) / "ok.mkv"
@@ -266,9 +276,9 @@ class TestProcessorRemux(unittest.TestCase):
                 return (0, 1)
 
             proc._strip_tracks_processing = fake_strip
-            proc._process_queue_worker([str(ok_src), str(fail_src)], str(Path(tmpdir) / "out"))
-
-            self.assertFalse(ok_src.exists())
+            with patch("video_workstation.media.processor.move_to_trash") as mock_trash:
+                proc._process_queue_worker([str(ok_src), str(fail_src)], str(Path(tmpdir) / "out"))
+                mock_trash.assert_called_once_with(str(ok_src))
             self.assertTrue(fail_src.exists())
 
 

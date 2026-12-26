@@ -131,7 +131,7 @@ class TestPresets(unittest.TestCase):
             def _log_message(self, msg):
                 self.logged_messages.append(msg)
 
-            def _record_activity(self, estado, video, accion, detalle="", item_key=None, log_extra=None):
+            def _record_activity(self, estado, video, accion, detalle="", item_key=None, log_extra=None, group_key=None):
                 self.recorded_activities.append((estado, video, accion, detalle, log_extra))
 
             def _run_subprocess_cancellable(self, cmd):

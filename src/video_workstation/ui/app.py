@@ -195,7 +195,11 @@ class VWSuite(
             self.config_ini["Options"]["usar_nvidia"] = str(self.gpu_acel_var.get() == "nvidia")
             self.config_ini["Options"]["preset"] = self.preset_var.get()
             self.config_ini["Options"]["eliminar_metadatos"] = str(self.var_eliminar_metadatos.get())
-            if hasattr(self, "var_eliminar_origen"):
+            if hasattr(self, "var_modo_eliminar_origen"):
+                modo_del = self.var_modo_eliminar_origen.get()
+                self.config_ini["Options"]["modo_eliminar_origen"] = modo_del
+                self.config_ini["Options"]["eliminar_origen"] = str(modo_del != "conservar")
+            elif hasattr(self, "var_eliminar_origen"):
                 self.config_ini["Options"]["eliminar_origen"] = str(self.var_eliminar_origen.get())
             if hasattr(self, "var_buscar_subtitulos_externos"):
                 self.config_ini["Options"]["buscar_subtitulos_externos"] = str(self.var_buscar_subtitulos_externos.get())
@@ -259,7 +263,7 @@ class VWSuite(
         self.root.option_add("*TCombobox*Listbox.selectBackground", t["accent"])
         self.root.option_add("*TCombobox*Listbox.selectForeground", t["accent_fg"])
         try:
-            for cb in (getattr(self, "cb_gpu", None), getattr(self, "cb_decod", None), getattr(self, "cb_nombre_subcarpeta", None)):
+            for cb in (getattr(self, "cb_gpu", None), getattr(self, "cb_decod", None), getattr(self, "cb_nombre_subcarpeta", None), getattr(self, "cb_eliminar_origen", None)):
                 if cb is not None and cb.winfo_exists():
                     popdown = cb.tk.eval(f"ttk::combobox::PopdownWindow {cb}")
                     cb.tk.call(f"{popdown}.f.l", "configure", "-background", t["bg_input"], "-foreground", t["fg_primary"], "-selectbackground", t["accent"], "-selectforeground", t["accent_fg"])
@@ -409,9 +413,13 @@ class VWSuite(
             value=self.config_ini.getboolean("Options", "eliminar_metadatos",
                   fallback=self.config_ini.getboolean("Options", "limpiar_metadatos", fallback=False))
         )
-        self.var_eliminar_origen = tk.BooleanVar(
-            value=self.config_ini.getboolean("Options", "eliminar_origen", fallback=False)
-        )
+        _legacy_del = self.config_ini.getboolean("Options", "eliminar_origen", fallback=False)
+        _modo_del_default = "papelera" if _legacy_del else "conservar"
+        _modo_del_cfg = self.config_ini.get("Options", "modo_eliminar_origen", fallback=_modo_del_default).strip().lower()
+        if _modo_del_cfg not in ("conservar", "papelera", "permanente"):
+            _modo_del_cfg = _modo_del_default
+        self.var_modo_eliminar_origen = tk.StringVar(value=_modo_del_cfg)
+        self.var_eliminar_origen = tk.BooleanVar(value=(_modo_del_cfg != "conservar"))
         self.var_buscar_subtitulos_externos = tk.BooleanVar(
             value=self.config_ini.getboolean("Options", "buscar_subtitulos_externos", fallback=True)
         )
@@ -427,6 +435,7 @@ class VWSuite(
             self.salida_var,
             self.var_eliminar_metadatos,
             self.var_eliminar_origen,
+            self.var_modo_eliminar_origen,
         ]:
             var.trace_add("write", self._update_config)
 
@@ -848,21 +857,40 @@ class VWSuite(
         self._themed_checks.append((chk_ext, "bg_surface", "fg_secondary"))
 
         r_chk2 = tk.Frame(col_enc, bg=t["bg_surface"])
-        r_chk2.pack(fill=tk.X, pady=(4, 0))
+        r_chk2.pack(fill=tk.X, pady=(6, 0))
         self._themed_frames.append((r_chk2, "bg_surface", None))
-        chk_del_orig = ModernCheckbutton(
+        lbl_del_orig = tk.Label(
             r_chk2,
-            text="Eliminar archivo origen al finalizar",
-            variable=self.var_eliminar_origen,
+            text="Archivo origen:",
             bg=t["bg_surface"],
             fg=t["fg_secondary"],
-            activeforeground=t["fg_primary"],
-            selectcolor=t["bg_input"],
-            accent=t["accent"],
-            border=t["border_strong"],
+            font=("Segoe UI", 9),
         )
-        chk_del_orig.pack(side=tk.LEFT)
-        self._themed_checks.append((chk_del_orig, "bg_surface", "fg_secondary"))
+        lbl_del_orig.pack(side=tk.LEFT, padx=(0, 6))
+        self._themed_labels.append((lbl_del_orig, "bg_surface", "fg_secondary"))
+
+        self._delete_mode_options = [
+            ("Conservar", "conservar"),
+            ("Enviar a papelera", "papelera"),
+            ("Eliminar permanentemente", "permanente"),
+        ]
+        _label_by_mode = {code: label for label, code in self._delete_mode_options}
+        self._delete_mode_by_label = {label: code for label, code in self._delete_mode_options}
+        self.cb_eliminar_origen = ttk.Combobox(
+            r_chk2,
+            values=[label for label, _ in self._delete_mode_options],
+            state="readonly",
+            width=24,
+        )
+        self.cb_eliminar_origen.set(_label_by_mode.get(self.var_modo_eliminar_origen.get(), "Conservar"))
+        self.cb_eliminar_origen.pack(side=tk.LEFT)
+
+        def _on_delete_mode_selected(_event=None):
+            code = self._delete_mode_by_label.get(self.cb_eliminar_origen.get(), "conservar")
+            self.var_modo_eliminar_origen.set(code)
+            self.var_eliminar_origen.set(code != "conservar")
+
+        self.cb_eliminar_origen.bind("<<ComboboxSelected>>", _on_delete_mode_selected)
 
         # === VISTA 2: OMITIDOS / ERRORES ===
         view_omitidos = tk.Frame(views_container, bg=t["bg_app"])
@@ -1412,7 +1440,7 @@ class VWSuite(
     def _log_message(self, msg):
         self._write_log_file(msg)
 
-    def _record_activity(self, estado, video, accion, detalle="", item_key=None, log_extra=None):
+    def _record_activity(self, estado, video, accion, detalle="", item_key=None, log_extra=None, group_key=None):
         if estado != "procesando":
             lineas = [f"[{estado.upper()}] {accion}  |  {video}"]
             if detalle:
@@ -1421,9 +1449,9 @@ class VWSuite(
                 for k, v in log_extra.items():
                     lineas.append(f"  {k}: {v}")
             self._write_log_file("\n".join(lineas))
-        self.msg_queue.put(("ACTIVIDAD", estado, video, accion, detalle, item_key))
+        self.msg_queue.put(("ACTIVIDAD", estado, video, accion, detalle, item_key, group_key))
 
-    def _update_activity_ui(self, estado, video, accion, detalle, item_key=None):
+    def _update_activity_ui(self, estado, video, accion, detalle, item_key=None, group_key=None):
         etiquetas = {
             "procesando": "Procesando",
             "exito": "Éxito",
@@ -1434,7 +1462,7 @@ class VWSuite(
         tag = estado if estado in etiquetas else "procesando"
         valores = (estado_txt, video, accion, detalle)
 
-        video_key = str(video).strip() if video else (item_key or "")
+        video_key = str(group_key).strip() if group_key else (str(video).strip() if video else (item_key or ""))
         if not hasattr(self, "_activity_history"):
             self._activity_history = {}
 
@@ -1592,8 +1620,12 @@ class VWSuite(
                         if total > 1 and fail > 0 and errores:
                             self._show_error_summary(errores)
                     elif msg[0] == "ACTIVIDAD":
-                        _, estado, video, accion, detalle, item_key = msg
-                        self._update_activity_ui(estado, video, accion, detalle, item_key)
+                        if len(msg) >= 7:
+                            _, estado, video, accion, detalle, item_key, group_key = msg[:7]
+                        else:
+                            _, estado, video, accion, detalle, item_key = msg
+                            group_key = None
+                        self._update_activity_ui(estado, video, accion, detalle, item_key, group_key=group_key)
                     elif msg[0] == "SELECTOR_PISTAS":
                         _, info, filename, q = msg
                         if self.cancelar_procesamiento:
@@ -1704,7 +1736,6 @@ class VWSuite(
     def _clear_log_and_progress(self, status):
         self.activity_tree.delete(*self.activity_tree.get_children())
         self._activity_items = {}
-        self._activity_history = {}
         self._activity_history = {}
         if hasattr(self, "_activity_col_base_widths"):
             self._activity_col_natural_widths = dict(self._activity_col_base_widths)
