@@ -1629,7 +1629,12 @@ class VWSuite(
 
                         title = "Proceso cancelado" if fue_cancelado else "Completado"
                         desc = "El procesamiento fue cancelado por el usuario." if fue_cancelado else "Proceso terminado."
-                        self._show_themed_notice(title, f"{desc}\n\nÉxitos: {ok}\nFallos: {fail}", kind="warning" if (fue_cancelado or fail > 0) else "info")
+                        self._show_themed_notice(
+                            title,
+                            f"{desc}\n\nÉxitos: {ok}\nFallos: {fail}",
+                            kind="warning" if (fue_cancelado or fail > 0) else "info",
+                            sound=True,
+                        )
 
                         total = ok + fail
                         if total > 1 and fail > 0 and errores:
@@ -1972,8 +1977,30 @@ class VWSuite(
         dlg.wait_window()
         return selected[0]
 
-    def _show_themed_notice(self, title, message, kind="info", parent=None):
+    def _play_notification_sound(self, kind="info"):
+        """Play the native OS notification sound without raising on headless/unsupported setups."""
+        try:
+            import sys
+            if sys.platform == "win32":
+                import winsound
+                sound_map = {
+                    "error": winsound.MB_ICONHAND,
+                    "warning": winsound.MB_ICONEXCLAMATION,
+                    "info": winsound.MB_ICONASTERISK,
+                }
+                winsound.MessageBeep(sound_map.get(kind, winsound.MB_ICONASTERISK))
+                return
+            root = getattr(self, "root", None)
+            if root is not None:
+                root.bell()
+        except Exception:
+            pass
+
+    def _show_themed_notice(self, title, message, kind="info", parent=None, sound=None):
         """Show a studio-themed modal notification instead of a native Windows messagebox."""
+        should_play = (kind in ("warning", "error")) if sound is None else bool(sound)
+        if should_play:
+            self._play_notification_sound(kind)
         self._show_themed_dialog(
             title,
             message,
