@@ -281,6 +281,42 @@ class TestProcessorRemux(unittest.TestCase):
                 mock_trash.assert_called_once_with(str(ok_src))
             self.assertTrue(fail_src.exists())
 
+    def test_extract_file_subtitles_writes_standalone_files_and_ignores_external(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "Sample.mkv"
+            video.write_bytes(b"video")
+            out_dir = Path(tmpdir) / "subs"
+
+            proc = _DummyProcessor([
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+            ])
+            proc._ffprobe_info = lambda p: {
+                "streams": [
+                    {"index": 0, "codec_type": "video", "codec_name": "h264"},
+                    {"index": 1, "codec_type": "subtitle", "codec_name": "subrip", "tags": {"language": "spa"}, "disposition": {}},
+                    {"index": 2, "codec_type": "subtitle", "codec_name": "mov_text", "tags": {"language": "eng"}, "disposition": {"forced": 1}},
+                    {"index": 3, "codec_type": "subtitle", "codec_name": "subrip", "is_external": True, "tags": {"language": "fra"}},
+                ]
+            }
+
+            def fake_run(cmd, stdout_devnull=False):
+                Path(cmd[-1]).write_text("1\n00:00:00,000 --> 00:00:01,000\ntest\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            proc._run_subprocess_cancellable = fake_run
+            ok, count, paths = proc._extract_file_subtitles(str(video), output_dir=str(out_dir))
+
+            self.assertTrue(ok)
+            self.assertEqual(count, 2)
+            self.assertEqual(
+                [Path(p).name for p in paths],
+                ["Sample.spa.srt", "Sample.eng.forced.srt"],
+            )
+            self.assertTrue(all(Path(p).exists() for p in paths))
+
 
 if __name__ == "__main__":
     unittest.main()

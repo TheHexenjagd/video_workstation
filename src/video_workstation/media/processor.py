@@ -29,8 +29,10 @@ from video_workstation.media.presets import (
     get_valid_preset as obtener_preset_valido,
 )
 from video_workstation.media.subtitles import (
+    build_extracted_subtitle_filename,
     ensure_external_subtitle_utf8 as asegurar_subtitulo_externo_utf8,
     find_external_subtitles as buscar_subtitulos_externos,
+    get_subtitle_extraction_spec,
 )
 from video_workstation.ui.theme import get_theme
 from video_workstation.ui.widgets import center_window, show_themed_choice_dialog
@@ -1876,6 +1878,238 @@ class MediaProcessorMixin:
             self._poll_ui_queue()
 
         self.precheck_queue("eliminar_subtitulos", archivos, None, callback_iniciar)
+
+    def _extract_file_subtitles(self, video_file, output_dir=None, errores=None):
+        video_file = Path(video_file)
+        info = self._ffprobe_info(video_file)
+        if info is None:
+            if errores is not None:
+                errores.append((str(video_file), "No se pudo leer streams con ffprobe."))
+            return False, 0, []
+
+        subtitle_streams = [
+            s for s in info.get("streams", [])
+            if s.get("codec_type") == "subtitle" and not s.get("is_external")
+        ]
+        if not subtitle_streams:
+            self._log_message("  -> El archivo no contiene subtítulos internos. Saltando.")
+            return True, 0, []
+
+        dest_dir = Path(output_dir) if output_dir else video_file.parent
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            if errores is not None:
+                errores.append((str(video_file), f"No se pudo crear la carpeta de salida '{dest_dir}': {exc}"))
+            return False, 0, []
+
+        used_names = set()
+        extracted_paths = []
+        failed_tracks = 0
+
+        for sub in subtitle_streams:
+            if self.cancelar_procesamiento:
+                break
+            sub_idx = sub.get("index")
+            if sub_idx is None:
+                continue
+
+            _, codec_arg = get_subtitle_extraction_spec(sub.get("codec_name"))
+            out_name = build_extracted_subtitle_filename(video_file, sub, used_names=used_names)
+            out_path = dest_dir / out_name
+
+            cmd = [
+                self.ffmpeg_path,
+                "-i",
+                str(video_file),
+                "-map",
+                f"0:{sub_idx}",
+                "-c:s",
+                codec_arg,
+                "-y",
+                str(out_path),
+            ]
+            self.archivo_salida_actual = str(out_path)
+            try:
+                res = self._run_subprocess_cancellable(cmd, stdout_devnull=True)
+                rc = res.returncode
+                if rc > 2147483647:
+                    rc -= 4294967296
+                if self.cancelar_procesamiento:
+                    if out_path.exists():
+                        try:
+                            out_path.unlink()
+                        except Exception:
+                            pass
+                    break
+                if rc != 0 or not out_path.exists():
+                    if out_path.exists():
+                        try:
+                            out_path.unlink()
+                        except Exception:
+                            pass
+                    err_detail = ""
+                    if hasattr(res, "stderr") and res.stderr:
+                        lines = [l.strip() for l in res.stderr.splitlines() if l.strip()]
+                        if lines:
+                            err_detail = f" Detalle: {' '.join(lines[-2:])}"
+                    msg = f"Error al extraer pista de subtítulos #{sub_idx} ({out_name}, código: {rc}).{err_detail}"
+                    self._log_message(f"  -> {msg}")
+                    if errores is not None:
+                        errores.append((str(video_file), msg))
+                    failed_tracks += 1
+                else:
+                    extracted_paths.append(str(out_path))
+                    self._log_message(f"  -> Subtítulo extraído: {out_path.name}")
+            except Exception as exc:
+                if out_path.exists():
+                    try:
+                        out_path.unlink()
+                    except Exception:
+                        pass
+                msg = f"Error inesperado al extraer subtítulo #{sub_idx} ({out_name}): {exc}"
+                self._log_message(f"  -> {msg}")
+                if errores is not None:
+                    errores.append((str(video_file), msg))
+                failed_tracks += 1
+            finally:
+                self.archivo_salida_actual = None
+
+        all_ok = (failed_tracks == 0)
+        return all_ok, len(extracted_paths), extracted_paths
+
+    def _extract_subtitles_worker(self, archivos, output_dir=None):
+        self.procesando = True
+        self.cancelar_procesamiento = False
+
+        ok = 0
+        fail = 0
+        total = len(archivos)
+        errores = []
+        self._log_message("===== INICIO EXTRACCIÓN DE SUBTÍTULOS =====")
+
+        fue_cancelado = False
+        archivos_exitosos = []
+        for i, archivo in enumerate(archivos, 1):
+            if self.cancelar_procesamiento:
+                self._log_message("Cancelado por usuario")
+                fue_cancelado = True
+                break
+            self.msg_queue.put(("PROGRESO", i, total))
+            nombre_archivo = os.path.basename(archivo)
+            group_key = os.path.normcase(os.path.abspath(archivo))
+            self._log_message(f"Extrayendo subs {i}/{total}: {nombre_archivo}")
+            self._record_activity(
+                "procesando",
+                nombre_archivo,
+                "Extraer subs",
+                "Extrayendo pistas de subtítulos...",
+                item_key=f"extract_subs:{archivo}",
+                group_key=group_key,
+            )
+            result, count, extracted_paths = self._extract_file_subtitles(archivo, output_dir=output_dir, errores=errores)
+
+            if self.cancelar_procesamiento:
+                fue_cancelado = True
+                errores = [err for err in errores if err[0] != archivo]
+                break
+
+            if result:
+                archivos_exitosos.append(archivo)
+                if count == 0:
+                    detalle = "Sin subtítulos internos"
+                    estado = "aviso"
+                else:
+                    detalle = f"{count} pista(s) extraída(s)"
+                    estado = "exito"
+                extra = {"Archivos": ", ".join(os.path.basename(p) for p in extracted_paths)} if extracted_paths else None
+                self._record_activity(
+                    estado,
+                    nombre_archivo,
+                    "Extraer subs",
+                    detalle,
+                    item_key=f"extract_subs:{archivo}",
+                    log_extra=extra,
+                    group_key=group_key,
+                )
+                ok += 1
+            else:
+                err_txt = next((e[1] for e in reversed(errores) if e[0] == archivo), "Error al extraer subtítulos")
+                if count > 0:
+                    err_txt = f"{count} extraída(s), con errores: {err_txt}"
+                self._record_activity(
+                    "error",
+                    nombre_archivo,
+                    "Extraer subs",
+                    err_txt,
+                    item_key=f"extract_subs:{archivo}",
+                    group_key=group_key,
+                )
+                fail += 1
+
+            self.msg_queue.put(("ARCHIVO_TERMINADO", archivo, not result))
+
+        self._log_message("===== FIN EXTRACCIÓN DE SUBTÍTULOS =====")
+        self.msg_queue.put(("FINALIZADO", ok, fail, errores, fue_cancelado, archivos_exitosos))
+        self.procesando = False
+        self.cancelar_procesamiento = False
+
+    def extract_subtitles(self):
+        if self.procesando:
+            self._show_themed_notice("En curso", "Ya hay un proceso activo", kind="warning")
+            return
+        archivos = list(self.lista.get(0, tk.END))
+        if not archivos:
+            self._show_themed_notice("Error", "Agrega al menos un video", kind="error")
+            return
+
+        salida_cfg = ""
+        if hasattr(self, "salida_var"):
+            salida_cfg = (self.salida_var.get() or "").strip()
+
+        opciones = [("same", "Junto al video", "primary")]
+        if salida_cfg:
+            opciones.append(("output", "Carpeta de salida", "secondary"))
+        opciones.append(("cancel", "Cancelar", "danger"))
+
+        msg = (
+            f"Se extraerán los subtítulos internos de {len(archivos)} archivo(s) a archivos independientes.\n"
+            "Los videos originales no se modificarán."
+        )
+        if salida_cfg:
+            msg += f"\n\nCarpeta de salida actual:\n{salida_cfg}"
+
+        t_act = get_theme(self.theme_var.get()) if hasattr(self, "theme_var") else get_theme("light")
+        eleccion = show_themed_choice_dialog(
+            self.root,
+            t_act,
+            title="Extraer subtítulos - VW",
+            header_title="Extraer subtítulos a archivos independientes",
+            header_subtitle=f"{len(archivos)} archivo(s) en cola",
+            message=msg,
+            choices=opciones,
+            default_value="cancel",
+            badge_color_key="accent",
+            width=560,
+            height=260,
+        )
+        if eleccion in (None, "cancel"):
+            return
+
+        destino = salida_cfg if eleccion == "output" else None
+
+        def callback_iniciar(archivos_validos):
+            self.archivos_en_proceso = list(archivos_validos)
+            self._clear_log_and_progress("Preparando extracción de subtítulos...")
+            self._set_running_state(True)
+            threading.Thread(
+                target=self._extract_subtitles_worker,
+                args=(archivos_validos, destino),
+                daemon=True,
+            ).start()
+            self._poll_ui_queue()
+
+        self.precheck_queue("extraer_subtitulos", archivos, None, callback_iniciar)
 
     def cancel_processing(self):
         if not self.procesando:

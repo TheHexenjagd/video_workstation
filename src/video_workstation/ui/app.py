@@ -568,6 +568,20 @@ class VWSuite(
         )
         self.btn_eliminar_subs.pack(padx=16, pady=2)
 
+        self.btn_extraer_subs = tk.Button(
+            sidebar,
+            text="Extraer subtítulos",
+            command=self.extract_subtitles,
+            bg=t["bg_sidebar"],
+            fg=t["fg_secondary"],
+            width=198,
+            height=32,
+            align="left",
+            padx=12,
+            font=("Segoe UI", 9),
+        )
+        self.btn_extraer_subs.pack(padx=16, pady=2)
+
         self.btn_renombrar = tk.Button(
             sidebar,
             text="Renombrar por lotes",
@@ -586,6 +600,7 @@ class VWSuite(
             (self.btn_verificar, "bg_sidebar", "fg_secondary", "bg_sidebar"),
             (self.btn_eliminar_meta, "bg_sidebar", "fg_secondary", "bg_sidebar"),
             (self.btn_eliminar_subs, "bg_sidebar", "fg_secondary", "bg_sidebar"),
+            (self.btn_extraer_subs, "bg_sidebar", "fg_secondary", "bg_sidebar"),
             (self.btn_renombrar, "bg_sidebar", "fg_secondary", "bg_sidebar"),
         ])
 
@@ -1729,6 +1744,8 @@ class VWSuite(
         self.btn_verificar.config(state=tk.DISABLED if running else tk.NORMAL)
         self.btn_eliminar_meta.config(state=tk.DISABLED if running else tk.NORMAL)
         self.btn_eliminar_subs.config(state=tk.DISABLED if running else tk.NORMAL)
+        if hasattr(self, "btn_extraer_subs"):
+            self.btn_extraer_subs.config(state=tk.DISABLED if running else tk.NORMAL)
         self.btn_renombrar.config(state=tk.DISABLED if running else tk.NORMAL)
         cancel_state = tk.NORMAL if running else tk.DISABLED
         self.btn_cancelar.config(state=cancel_state)

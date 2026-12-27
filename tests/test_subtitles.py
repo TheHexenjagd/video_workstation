@@ -6,8 +6,10 @@ import tempfile
 import unittest
 
 from video_workstation.media.subtitles import (
+    build_extracted_subtitle_filename,
     ensure_external_subtitle_utf8,
     find_external_subtitles,
+    get_subtitle_extraction_spec,
 )
 
 
@@ -50,6 +52,24 @@ class TestSubtitles(unittest.TestCase):
             actual_path, temp_path = ensure_external_subtitle_utf8(str(utf8_file))
             self.assertIsNone(temp_path)
             self.assertEqual(actual_path, str(utf8_file))
+
+    def test_get_subtitle_extraction_spec(self):
+        self.assertEqual(get_subtitle_extraction_spec("subrip"), (".srt", "copy"))
+        self.assertEqual(get_subtitle_extraction_spec("ass"), (".ass", "copy"))
+        self.assertEqual(get_subtitle_extraction_spec("webvtt"), (".vtt", "copy"))
+        self.assertEqual(get_subtitle_extraction_spec("mov_text"), (".srt", "srt"))
+        self.assertEqual(get_subtitle_extraction_spec("hdmv_pgs_subtitle"), (".sup", "copy"))
+        self.assertEqual(get_subtitle_extraction_spec("dvd_subtitle"), (".mks", "copy"))
+
+    def test_build_extracted_subtitle_filename_deduplicates_and_sanitizes(self):
+        used = set()
+        s1 = {"codec_name": "subrip", "tags": {"language": "spa", "title": "Español: Latino"}, "disposition": {}}
+        s2 = {"codec_name": "subrip", "tags": {"language": "spa", "title": "Español: Latino"}, "disposition": {}}
+        s3 = {"codec_name": "mov_text", "tags": {"language": "eng"}, "disposition": {"forced": 1}}
+
+        self.assertEqual(build_extracted_subtitle_filename("Movie.mkv", s1, used), "Movie.spa.Español Latino.srt")
+        self.assertEqual(build_extracted_subtitle_filename("Movie.mkv", s2, used), "Movie.spa.Español Latino.2.srt")
+        self.assertEqual(build_extracted_subtitle_filename("Movie.mkv", s3, used), "Movie.eng.forced.srt")
 
 
 if __name__ == "__main__":

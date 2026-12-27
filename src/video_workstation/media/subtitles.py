@@ -2,9 +2,82 @@
 
 import os
 from pathlib import Path
+import re
 import tempfile
 
-from video_workstation.constants import SUBTITLE_LANGUAGE_MAP
+from video_workstation.constants import BITMAP_SUB_CODECS, SUBTITLE_LANGUAGE_MAP
+
+
+_SUBTITLE_COPY_EXTENSIONS = {
+    "subrip": ".srt",
+    "srt": ".srt",
+    "ass": ".ass",
+    "ssa": ".ass",
+    "webvtt": ".vtt",
+    "microdvd": ".sub",
+    "hdmv_pgs_subtitle": ".sup",
+}
+
+_SUBTITLE_CONVERT_TO_SRT = {
+    "mov_text",
+    "text",
+    "utf8",
+}
+
+
+def get_subtitle_extraction_spec(codec_name):
+    """Return `(extension, ffmpeg_codec_arg)` for extracting an internal subtitle stream."""
+    codec = (codec_name or "").strip().lower()
+    if codec in _SUBTITLE_COPY_EXTENSIONS:
+        return _SUBTITLE_COPY_EXTENSIONS[codec], "copy"
+    if codec in _SUBTITLE_CONVERT_TO_SRT:
+        return ".srt", "srt"
+    if codec in BITMAP_SUB_CODECS:
+        return ".mks", "copy"
+    return ".srt", "srt"
+
+
+def _sanitize_subtitle_token(text):
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(text or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._-")
+    return cleaned[:40]
+
+
+def build_extracted_subtitle_filename(video_path, stream, used_names=None):
+    """Build a collision-free standalone filename for an extracted subtitle stream."""
+    stem = Path(video_path).stem
+    tags = stream.get("tags") or {}
+    disposition = stream.get("disposition") or {}
+
+    lang = str(tags.get("language") or "und").strip().lower()
+    if not lang:
+        lang = "und"
+    lang = _sanitize_subtitle_token(lang) or "und"
+
+    ext, _ = get_subtitle_extraction_spec(stream.get("codec_name"))
+
+    parts = [stem, lang]
+
+    title = _sanitize_subtitle_token(tags.get("title", ""))
+    is_forced = bool(disposition.get("forced")) or "forced" in title.lower() or "forzado" in title.lower()
+    if title and title.lower() != lang.lower() and title.lower() not in ("forced", "forzado", "forzados"):
+        parts.append(title)
+    if is_forced:
+        parts.append("forced")
+
+    base_name = ".".join(parts)
+    candidate = f"{base_name}{ext}"
+
+    if used_names is not None:
+        key = candidate.lower()
+        counter = 2
+        while key in used_names:
+            candidate = f"{base_name}.{counter}{ext}"
+            key = candidate.lower()
+            counter += 1
+        used_names.add(key)
+
+    return candidate
 
 
 def find_external_subtitles(video_path):
