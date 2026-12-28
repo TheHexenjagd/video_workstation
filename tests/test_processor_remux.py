@@ -466,6 +466,57 @@ class TestProcessorRemux(unittest.TestCase):
             self.assertEqual(len(proc.commands), 1)
             self.assertEqual(proc.commands[0][0], "ffmpeg")
 
+    def test_check_ffmpeg_on_startup_detects_missing_mkvpropedit_separately(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ff = Path(tmpdir) / "ffmpeg.exe"
+            fp = Path(tmpdir) / "ffprobe.exe"
+            mkv = Path(tmpdir) / "mkvpropedit.exe"
+            ff.write_bytes(b"ff")
+            fp.write_bytes(b"fp")
+
+            def make_proc():
+                p = _DummyProcessor([])
+                p.ffmpeg_path = str(ff)
+                p.ffprobe_path = str(fp)
+                p._update_config = lambda: None
+                p.calls = []
+                p._show_ffmpeg_setup_dialog = lambda a, b, missing_ffmpeg=True, missing_mkvpropedit=True: p.calls.append(
+                    (missing_ffmpeg, missing_mkvpropedit)
+                )
+                return p
+
+            # Case 1: ffmpeg/ffprobe present, mkvpropedit missing on Windows
+            p1 = make_proc()
+            with patch("video_workstation.media.processor.sys.platform", "win32"), patch(
+                "video_workstation.media.processor.resolve_app_binary",
+                return_value=str(mkv),
+            ):
+                p1._check_ffmpeg_on_startup()
+            self.assertEqual(p1.calls, [(False, True)])
+
+            # Case 2: all present -> no dialog
+            mkv.write_bytes(b"mkv")
+            p2 = make_proc()
+            with patch("video_workstation.media.processor.sys.platform", "win32"), patch(
+                "video_workstation.media.processor.resolve_app_binary",
+                return_value=str(mkv),
+            ):
+                p2._check_ffmpeg_on_startup()
+            self.assertEqual(p2.calls, [])
+
+            # Case 3: ffmpeg/ffprobe missing, mkvpropedit missing
+            p3 = make_proc()
+            p3.ffmpeg_path = str(Path(tmpdir) / "missing_ff.exe")
+            p3.ffprobe_path = str(Path(tmpdir) / "missing_fp.exe")
+            with patch("video_workstation.media.processor.sys.platform", "win32"), patch(
+                "video_workstation.media.processor.resolve_app_binary",
+                return_value=str(Path(tmpdir) / "missing_mkv.exe"),
+            ):
+                p3._check_ffmpeg_on_startup()
+            self.assertEqual(p3.calls, [(True, True)])
+
 
 if __name__ == "__main__":
     unittest.main()

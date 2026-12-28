@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import sys
 import tempfile
 import threading
 import tkinter as tk
@@ -243,19 +244,37 @@ class MediaProcessorMixin:
     def _check_ffmpeg_on_startup(self):
         ffmpeg_bin = get_binary_filename("ffmpeg")
         ffprobe_bin = get_binary_filename("ffprobe")
+        mkvpropedit_bin = get_binary_filename("mkvpropedit")
 
         if not (self.ffmpeg_path and os.path.exists(self.ffmpeg_path)):
             self.ffmpeg_path = resolve_app_binary(ffmpeg_bin)
         if not (self.ffprobe_path and os.path.exists(self.ffprobe_path)):
             self.ffprobe_path = resolve_app_binary(ffprobe_bin)
 
-        if os.path.exists(self.ffmpeg_path) and os.path.exists(self.ffprobe_path):
+        missing_ffmpeg = not (os.path.exists(self.ffmpeg_path) and os.path.exists(self.ffprobe_path))
+        mkvpropedit_path = resolve_app_binary(mkvpropedit_bin)
+        missing_mkvpropedit = sys.platform == "win32" and not os.path.isfile(mkvpropedit_path)
+
+        if not missing_ffmpeg:
             self._update_config()
+        if not missing_ffmpeg and not missing_mkvpropedit:
             return
 
-        self._show_ffmpeg_setup_dialog(ffmpeg_bin, ffprobe_bin)
+        self._show_ffmpeg_setup_dialog(
+            ffmpeg_bin,
+            ffprobe_bin,
+            missing_ffmpeg=missing_ffmpeg,
+            missing_mkvpropedit=missing_mkvpropedit,
+        )
 
-    def _show_ffmpeg_setup_dialog(self, ffmpeg_bin, ffprobe_bin):
+    def _show_ffmpeg_setup_dialog(
+        self,
+        ffmpeg_bin,
+        ffprobe_bin,
+        missing_ffmpeg=True,
+        missing_mkvpropedit=True,
+    ):
+        mkvpropedit_bin = get_binary_filename("mkvpropedit")
         t = get_theme(self.theme_var.get())
         dlg = tk.Toplevel(self.root)
         dlg.withdraw()
@@ -266,6 +285,19 @@ class MediaProcessorMixin:
         dlg.configure(bg=t["bg_app"])
         dlg._vw_themed = True
 
+        if missing_ffmpeg:
+            hdr_title = "FFmpeg y FFprobe requeridos"
+            hdr_sub = "No se detectaron los binarios en el sistema ni en las carpetas de herramientas."
+            intro_txt = "Puedes descargar e instalar los binarios oficiales automáticamente o colocarlos de forma manual."
+            manual_targets = f"'{ffmpeg_bin}', '{ffprobe_bin}'" + (f" y '{mkvpropedit_bin}'" if missing_mkvpropedit else "")
+            manual_btn_txt = "Lo haré manualmente"
+        else:
+            hdr_title = "mkvpropedit no encontrado (opcional)"
+            hdr_sub = "Permite limpiar metadatos en archivos .mkv al instante sin reescribir el video."
+            intro_txt = "FFmpeg y FFprobe ya están instalados. Puedes descargar mkvpropedit automáticamente ahora o continuar usando FFmpeg como respaldo."
+            manual_targets = f"'{mkvpropedit_bin}'"
+            manual_btn_txt = "Omitir por ahora"
+
         # Header
         hdr = tk.Frame(dlg, bg=t["bg_surface"], highlightthickness=1, highlightbackground=t["border"])
         hdr.pack(fill=tk.X, padx=18, pady=(14, 10))
@@ -274,8 +306,8 @@ class MediaProcessorMixin:
         tk.Label(hdr_in, text="VW", font=("Segoe UI", 12, "bold"), bg=t["accent"], fg="#FFFFFF", padx=10, anchor="center").pack(side=tk.LEFT, fill=tk.Y)
         hdr_txt = tk.Frame(hdr_in, bg=t["bg_surface"])
         hdr_txt.pack(side=tk.LEFT, padx=(10, 0))
-        tk.Label(hdr_txt, text="FFmpeg y FFprobe requeridos", font=("Segoe UI", 10, "bold"), bg=t["bg_surface"], fg=t["fg_primary"]).pack(anchor=tk.W)
-        tk.Label(hdr_txt, text="No se detectaron los binarios en el sistema ni en las carpetas de herramientas.", font=("Segoe UI", 8), bg=t["bg_surface"], fg=t["fg_muted"]).pack(anchor=tk.W)
+        tk.Label(hdr_txt, text=hdr_title, font=("Segoe UI", 10, "bold"), bg=t["bg_surface"], fg=t["fg_primary"]).pack(anchor=tk.W)
+        tk.Label(hdr_txt, text=hdr_sub, font=("Segoe UI", 8), bg=t["bg_surface"], fg=t["fg_muted"]).pack(anchor=tk.W)
 
         # Card principal
         card = tk.Frame(dlg, bg=t["bg_surface"], highlightthickness=1, highlightbackground=t["border"])
@@ -286,7 +318,7 @@ class MediaProcessorMixin:
 
         lbl_intro = tk.Label(
             body,
-            text="Puedes descargar e instalar los binarios oficiales automáticamente o colocarlos de forma manual.",
+            text=intro_txt,
             font=("Segoe UI", 9),
             bg=t["bg_surface"],
             fg=t["fg_secondary"],
@@ -310,7 +342,7 @@ class MediaProcessorMixin:
 
         tk.Label(
             manual_box,
-            text=f"Instalación manual (coloca '{ffmpeg_bin}' y '{ffprobe_bin}' en):",
+            text=f"Instalación manual (coloca {manual_targets} en):",
             font=("Segoe UI", 8, "bold"),
             bg=t["bg_subtle"],
             fg=t["fg_primary"],
@@ -382,31 +414,41 @@ class MediaProcessorMixin:
 
             def worker():
                 try:
-                    ff_path, fp_path = download_ffmpeg_tools(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
+                    ff_path = self.ffmpeg_path
+                    fp_path = self.ffprobe_path
+                    if missing_ffmpeg:
+                        ff_path, fp_path = download_ffmpeg_tools(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
+
                     mkv_ok = False
                     mkv_err = None
-                    try:
-                        mkv_path = download_mkvpropedit_tool(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
-                        mkv_ok = bool(mkv_path)
-                    except Exception as exc_mkv:
-                        mkv_err = str(exc_mkv)
+                    if missing_mkvpropedit:
+                        try:
+                            mkv_path = download_mkvpropedit_tool(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
+                            mkv_ok = bool(mkv_path)
+                        except Exception as exc_mkv:
+                            if not missing_ffmpeg:
+                                raise
+                            mkv_err = str(exc_mkv)
 
                     def _ok():
                         if dlg.winfo_exists():
                             dlg.destroy()
-                        self.ffmpeg_path = ff_path
-                        self.ffprobe_path = fp_path
-                        self._update_config()
-                        self._start_gpu_detection()
-                        if mkv_ok:
+                        if missing_ffmpeg:
+                            self.ffmpeg_path = ff_path
+                            self.ffprobe_path = fp_path
+                            self._update_config()
+                            self._start_gpu_detection()
+                        if missing_ffmpeg and mkv_ok:
                             msg = f"FFmpeg, FFprobe y mkvpropedit instalados correctamente en:\n{TOOLS_DIR}"
-                        elif mkv_err:
+                        elif missing_ffmpeg and mkv_err:
                             msg = (
                                 f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}\n\n"
                                 f"Nota: no se pudo descargar mkvpropedit (opcional para limpieza instantánea en MKV):\n{mkv_err}"
                             )
-                        else:
+                        elif missing_ffmpeg:
                             msg = f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}"
+                        else:
+                            msg = f"mkvpropedit instalado correctamente en:\n{TOOLS_DIR}"
                         self._show_themed_notice(
                             "Descarga completada",
                             msg,
@@ -442,7 +484,7 @@ class MediaProcessorMixin:
         btn_open = tk.Button(btns, text="Abrir carpeta", command=_abrir_carpeta_tools, bg=t["btn_secondary_bg"], fg=t["btn_secondary_fg"], padx=12, pady=5, font=("Segoe UI", 9, "bold"), disabled_bg=t["btn_disabled_bg"], disabled_fg=t["btn_disabled_fg"])
         btn_open.pack(side=tk.LEFT)
 
-        btn_manual = tk.Button(btns, text="Lo haré manualmente", command=dlg.destroy, bg=t["btn_secondary_bg"], fg=t["btn_secondary_fg"], padx=12, pady=5, font=("Segoe UI", 9), disabled_bg=t["btn_disabled_bg"], disabled_fg=t["btn_disabled_fg"])
+        btn_manual = tk.Button(btns, text=manual_btn_txt, command=dlg.destroy, bg=t["btn_secondary_bg"], fg=t["btn_secondary_fg"], padx=12, pady=5, font=("Segoe UI", 9), disabled_bg=t["btn_disabled_bg"], disabled_fg=t["btn_disabled_fg"])
         btn_manual.pack(side=tk.RIGHT)
 
         center_window(dlg, 580, 400, self.root)
