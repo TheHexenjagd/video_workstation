@@ -40,8 +40,52 @@ from video_workstation.utils.binaries import (
     get_binary_filename,
     resolve_binary_path,
 )
-from video_workstation.utils.downloader import download_ffmpeg_tools
+from video_workstation.utils.downloader import (
+    download_ffmpeg_tools,
+    download_mkvpropedit_tool,
+)
 from video_workstation.utils.trash import move_to_trash
+
+
+def _has_embedded_attachments(info):
+    """Return True if ffprobe info contains embedded cover art or attachment streams."""
+    if not info:
+        return False
+    for stream in info.get("streams", []):
+        if stream.get("is_external"):
+            continue
+        if stream.get("codec_type") == "attachment":
+            return True
+        if stream.get("disposition", {}).get("attached_pic") == 1:
+            return True
+    return False
+
+
+def _build_mkvpropedit_strip_cmd(mkvpropedit_path, video_file, info):
+    """Build an in-place mkvpropedit command that clears title, track names, tags, and chapters."""
+    cmd = [mkvpropedit_path, str(video_file), "--edit", "info", "--delete", "title"]
+
+    counts = {"video": 0, "audio": 0, "subtitle": 0}
+    prefixes = {"video": "v", "audio": "a", "subtitle": "s"}
+    for stream in (info or {}).get("streams", []):
+        if stream.get("is_external"):
+            continue
+        codec_type = stream.get("codec_type")
+        if codec_type not in counts:
+            continue
+        if codec_type == "video" and stream.get("disposition", {}).get("attached_pic") == 1:
+            continue
+        counts[codec_type] += 1
+        selector = f"track:{prefixes[codec_type]}{counts[codec_type]}"
+        cmd.extend(["--edit", selector, "--delete", "name"])
+
+    cmd.extend(["--tags", "all:", "--chapters", ""])
+    return cmd
+
+
+def _strip_mkv_metadata_inplace_eligible(video_file, info):
+    """Return True when a file can be cleaned in-place with mkvpropedit without losing parity."""
+    return video_file.suffix.lower() == ".mkv" and info is not None and not _has_embedded_attachments(info)
 
 
 def resolve_app_binary(binary_name):
@@ -339,6 +383,13 @@ class MediaProcessorMixin:
             def worker():
                 try:
                     ff_path, fp_path = download_ffmpeg_tools(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
+                    mkv_ok = False
+                    mkv_err = None
+                    try:
+                        mkv_path = download_mkvpropedit_tool(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
+                        mkv_ok = bool(mkv_path)
+                    except Exception as exc_mkv:
+                        mkv_err = str(exc_mkv)
 
                     def _ok():
                         if dlg.winfo_exists():
@@ -347,9 +398,18 @@ class MediaProcessorMixin:
                         self.ffprobe_path = fp_path
                         self._update_config()
                         self._start_gpu_detection()
+                        if mkv_ok:
+                            msg = f"FFmpeg, FFprobe y mkvpropedit instalados correctamente en:\n{TOOLS_DIR}"
+                        elif mkv_err:
+                            msg = (
+                                f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}\n\n"
+                                f"Nota: no se pudo descargar mkvpropedit (opcional para limpieza instantánea en MKV):\n{mkv_err}"
+                            )
+                        else:
+                            msg = f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}"
                         self._show_themed_notice(
                             "Descarga completada",
-                            f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}",
+                            msg,
                             parent=self.root,
                         )
 
@@ -1578,8 +1638,30 @@ class MediaProcessorMixin:
 
     def _strip_file_metadata(self, video_file, errores=None):
         video_file = Path(video_file)
-        temp_output = video_file.parent / f"temp_{video_file.name}"
         info = self._ffprobe_info(video_file)
+
+        if _strip_mkv_metadata_inplace_eligible(video_file, info):
+            mkvpropedit_path = resolve_app_binary(get_binary_filename("mkvpropedit"))
+            if os.path.isfile(mkvpropedit_path):
+                cmd_mkv = _build_mkvpropedit_strip_cmd(mkvpropedit_path, video_file, info)
+                self._log_message("  -> MKV detectado: limpiando metadatos al instante con mkvpropedit (in-place)...")
+                try:
+                    res_mkv = self._run_subprocess_cancellable(cmd_mkv, stdout_devnull=True)
+                    if res_mkv.returncode == 0:
+                        self._invalidate_file_cache(video_file)
+                        ext = video_file.suffix
+                        if ext != ext.lower():
+                            video_file.rename(video_file.with_suffix(ext.lower()))
+                        return True
+                    if self.cancelar_procesamiento:
+                        return False
+                    self._log_message(
+                        f"  -> mkvpropedit devolvió código {res_mkv.returncode}; usando ffmpeg como respaldo."
+                    )
+                except Exception as exc:
+                    self._log_message(f"  -> Error al ejecutar mkvpropedit ({exc}); usando ffmpeg como respaldo.")
+
+        temp_output = video_file.parent / f"temp_{video_file.name}"
 
         is_mp4 = video_file.suffix.lower() in (".mp4", ".m4v")
         audio_args = ["-c:a", "copy"]

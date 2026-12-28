@@ -5,6 +5,9 @@ description = "Desktop workstation for batch video multiplexing, GPU-accelerated
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
+dependencies = [
+    "py7zr>=0.20.0",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

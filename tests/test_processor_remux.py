@@ -9,6 +9,8 @@ from video_workstation.media.processor import (
     MediaProcessorMixin,
     _build_hardsub_bitmap_filter_complex,
     _build_hardsub_video_filter,
+    _build_mkvpropedit_strip_cmd,
+    _has_embedded_attachments,
     _is_mp4_audio_copy_compatible,
     _is_mp4_video_copy_compatible,
 )
@@ -316,6 +318,153 @@ class TestProcessorRemux(unittest.TestCase):
                 ["Sample.spa.srt", "Sample.eng.forced.srt"],
             )
             self.assertTrue(all(Path(p).exists() for p in paths))
+
+    def test_build_mkvpropedit_strip_cmd_and_attachments_check(self):
+        info = {
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264", "disposition": {}},
+                {"index": 1, "codec_type": "audio", "codec_name": "aac", "disposition": {}},
+                {"index": 2, "codec_type": "audio", "codec_name": "ac3", "disposition": {}},
+                {"index": 3, "codec_type": "subtitle", "codec_name": "subrip", "disposition": {}},
+                {"index": 4, "codec_type": "subtitle", "codec_name": "ass", "is_external": True, "disposition": {}},
+            ]
+        }
+        self.assertFalse(_has_embedded_attachments(info))
+        cmd = _build_mkvpropedit_strip_cmd("mkvpropedit", Path("movie.mkv"), info)
+        self.assertEqual(
+            cmd,
+            [
+                "mkvpropedit",
+                "movie.mkv",
+                "--edit", "info", "--delete", "title",
+                "--edit", "track:v1", "--delete", "name",
+                "--edit", "track:a1", "--delete", "name",
+                "--edit", "track:a2", "--delete", "name",
+                "--edit", "track:s1", "--delete", "name",
+                "--tags", "all:",
+                "--chapters", "",
+            ],
+        )
+
+        info_with_cover = {
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264", "disposition": {}},
+                {"index": 1, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
+            ]
+        }
+        self.assertTrue(_has_embedded_attachments(info_with_cover))
+        self.assertTrue(_has_embedded_attachments({"streams": [{"codec_type": "attachment"}]}))
+
+    def test_strip_file_metadata_uses_mkvpropedit_inplace_for_mkv(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "episode.MKV"
+            video.write_bytes(b"mkvdata")
+            fake_bin = Path(tmpdir) / "mkvpropedit.exe"
+            fake_bin.write_bytes(b"bin")
+
+            proc = _DummyProcessor([SimpleNamespace(returncode=0, stderr="")])
+            proc._ffprobe_info = lambda p: {
+                "streams": [
+                    {"index": 0, "codec_type": "video", "codec_name": "h264", "disposition": {}},
+                    {"index": 1, "codec_type": "audio", "codec_name": "aac", "disposition": {}},
+                ]
+            }
+            invalidated = []
+            proc._invalidate_file_cache = lambda p: invalidated.append(p)
+
+            with patch("video_workstation.media.processor.resolve_app_binary", return_value=str(fake_bin)):
+                ok = proc._strip_file_metadata(video)
+
+            self.assertTrue(ok)
+            self.assertEqual(len(proc.commands), 1)
+            self.assertEqual(proc.commands[0][0], str(fake_bin))
+            self.assertEqual(invalidated, [video])
+            self.assertTrue((Path(tmpdir) / "episode.mkv").exists())
+
+    def test_strip_file_metadata_falls_back_to_ffmpeg_when_mkvpropedit_fails_or_missing(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "episode.mkv"
+            video.write_bytes(b"mkvdata")
+            fake_bin = Path(tmpdir) / "mkvpropedit.exe"
+            fake_bin.write_bytes(b"bin")
+
+            # Case 1: mkvpropedit returns non-zero -> falls back to ffmpeg
+            proc = _DummyProcessor([SimpleNamespace(returncode=2, stderr="bad header")])
+            proc._ffprobe_info = lambda p: {
+                "streams": [
+                    {"index": 0, "codec_type": "video", "codec_name": "h264", "disposition": {}},
+                ]
+            }
+            proc._invalidate_file_cache = lambda p: None
+
+            def fake_run_fail_then_ok(cmd, stdout_devnull=False):
+                proc.commands.append(cmd)
+                if cmd[0] == str(fake_bin):
+                    return SimpleNamespace(returncode=2, stderr="bad header")
+                Path(cmd[-1]).write_bytes(b"cleaned")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            proc._run_subprocess_cancellable = fake_run_fail_then_ok
+            with patch("video_workstation.media.processor.resolve_app_binary", return_value=str(fake_bin)):
+                ok = proc._strip_file_metadata(video)
+
+            self.assertTrue(ok)
+            self.assertEqual(proc.commands[0][0], str(fake_bin))
+            self.assertEqual(proc.commands[1][0], "ffmpeg")
+
+            # Case 2: mkvpropedit missing -> goes straight to ffmpeg
+            proc2 = _DummyProcessor([])
+            proc2._ffprobe_info = proc._ffprobe_info
+            proc2._invalidate_file_cache = lambda p: None
+
+            def fake_run_ffmpeg(cmd, stdout_devnull=False):
+                proc2.commands.append(cmd)
+                Path(cmd[-1]).write_bytes(b"cleaned2")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            proc2._run_subprocess_cancellable = fake_run_ffmpeg
+            missing_bin = str(Path(tmpdir) / "missing_mkvpropedit.exe")
+            with patch("video_workstation.media.processor.resolve_app_binary", return_value=missing_bin):
+                ok2 = proc2._strip_file_metadata(video)
+
+            self.assertTrue(ok2)
+            self.assertEqual(len(proc2.commands), 1)
+            self.assertEqual(proc2.commands[0][0], "ffmpeg")
+
+    def test_strip_file_metadata_falls_back_to_ffmpeg_for_mkv_with_attachments(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "cover.mkv"
+            video.write_bytes(b"mkvdata")
+            fake_bin = Path(tmpdir) / "mkvpropedit.exe"
+            fake_bin.write_bytes(b"bin")
+
+            proc = _DummyProcessor([])
+            proc._ffprobe_info = lambda p: {
+                "streams": [
+                    {"index": 0, "codec_type": "video", "codec_name": "h264", "disposition": {}},
+                    {"index": 1, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
+                ]
+            }
+            proc._invalidate_file_cache = lambda p: None
+
+            def fake_run(cmd, stdout_devnull=False):
+                proc.commands.append(cmd)
+                Path(cmd[-1]).write_bytes(b"cleaned")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            proc._run_subprocess_cancellable = fake_run
+            with patch("video_workstation.media.processor.resolve_app_binary", return_value=str(fake_bin)):
+                ok = proc._strip_file_metadata(video)
+
+            self.assertTrue(ok)
+            self.assertEqual(len(proc.commands), 1)
+            self.assertEqual(proc.commands[0][0], "ffmpeg")
 
 
 if __name__ == "__main__":
