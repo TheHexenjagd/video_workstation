@@ -30,6 +30,7 @@ DEFAULT_CONFIG = {
     "Paths": {
         "ffmpeg": resolve_binary_path(get_binary_filename("ffmpeg"), TOOLS_DIR),
         "ffprobe": resolve_binary_path(get_binary_filename("ffprobe"), TOOLS_DIR),
+        "mkvpropedit": resolve_binary_path(get_binary_filename("mkvpropedit"), TOOLS_DIR),
         "output_dir": get_default_videos_dir(),
     },
     "Options": {

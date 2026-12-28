@@ -250,9 +250,12 @@ class MediaProcessorMixin:
             self.ffmpeg_path = resolve_app_binary(ffmpeg_bin)
         if not (self.ffprobe_path and os.path.exists(self.ffprobe_path)):
             self.ffprobe_path = resolve_app_binary(ffprobe_bin)
+        mkvpropedit_path = getattr(self, "mkvpropedit_path", "")
+        if not (mkvpropedit_path and os.path.isfile(mkvpropedit_path)):
+            mkvpropedit_path = resolve_app_binary(mkvpropedit_bin)
+            self.mkvpropedit_path = mkvpropedit_path
 
         missing_ffmpeg = not (os.path.exists(self.ffmpeg_path) and os.path.exists(self.ffprobe_path))
-        mkvpropedit_path = resolve_app_binary(mkvpropedit_bin)
         missing_mkvpropedit = sys.platform == "win32" and not os.path.isfile(mkvpropedit_path)
 
         if not missing_ffmpeg:
@@ -420,6 +423,7 @@ class MediaProcessorMixin:
                         ff_path, fp_path = download_ffmpeg_tools(TOOLS_DIR, status_cb=on_status, progress_cb=on_progress)
 
                     mkv_ok = False
+                    mkv_path = None
                     mkv_err = None
                     if missing_mkvpropedit:
                         try:
@@ -436,7 +440,11 @@ class MediaProcessorMixin:
                         if missing_ffmpeg:
                             self.ffmpeg_path = ff_path
                             self.ffprobe_path = fp_path
+                        if mkv_ok and mkv_path:
+                            self.mkvpropedit_path = mkv_path
+                        if missing_ffmpeg or (mkv_ok and mkv_path):
                             self._update_config()
+                        if missing_ffmpeg:
                             self._start_gpu_detection()
                         if missing_ffmpeg and mkv_ok:
                             msg = f"FFmpeg, FFprobe y mkvpropedit instalados correctamente en:\n{TOOLS_DIR}"
@@ -457,7 +465,9 @@ class MediaProcessorMixin:
 
                     self.root.after(0, _ok)
                 except Exception as exc:
-                    def _err():
+                    err_msg = str(exc)
+
+                    def _err(msg=err_msg):
                         if not dlg.winfo_exists():
                             return
                         pbar.stop()
@@ -469,7 +479,7 @@ class MediaProcessorMixin:
                         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
                         self._show_themed_notice(
                             "Error al descargar",
-                            f"No se pudo completar la descarga:\n{exc}",
+                            f"No se pudo completar la descarga:\n{msg}",
                             kind="error",
                             parent=dlg,
                         )
@@ -1683,7 +1693,12 @@ class MediaProcessorMixin:
         info = self._ffprobe_info(video_file)
 
         if _strip_mkv_metadata_inplace_eligible(video_file, info):
-            mkvpropedit_path = resolve_app_binary(get_binary_filename("mkvpropedit"))
+            configured_mkv = getattr(self, "mkvpropedit_path", "")
+            mkvpropedit_path = (
+                configured_mkv
+                if (configured_mkv and os.path.isfile(configured_mkv))
+                else resolve_app_binary(get_binary_filename("mkvpropedit"))
+            )
             if os.path.isfile(mkvpropedit_path):
                 cmd_mkv = _build_mkvpropedit_strip_cmd(mkvpropedit_path, video_file, info)
                 self._log_message("  -> MKV detectado: limpiando metadatos al instante con mkvpropedit (in-place)...")

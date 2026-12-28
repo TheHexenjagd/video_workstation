@@ -102,10 +102,15 @@ class VWSuite(
         self.config_ini = self._load_config()
         self.ffmpeg_path = self.config_ini.get("Paths", "ffmpeg", fallback=DEFAULT_CONFIG["Paths"]["ffmpeg"])
         self.ffprobe_path = self.config_ini.get("Paths", "ffprobe", fallback=DEFAULT_CONFIG["Paths"]["ffprobe"])
+        self.mkvpropedit_path = self.config_ini.get(
+            "Paths", "mkvpropedit", fallback=DEFAULT_CONFIG["Paths"]["mkvpropedit"]
+        )
         if not self.ffmpeg_path or not os.path.exists(self.ffmpeg_path):
             self.ffmpeg_path = resolve_app_binary(get_binary_filename("ffmpeg"))
         if not self.ffprobe_path or not os.path.exists(self.ffprobe_path):
             self.ffprobe_path = resolve_app_binary(get_binary_filename("ffprobe"))
+        if not self.mkvpropedit_path or not os.path.isfile(self.mkvpropedit_path):
+            self.mkvpropedit_path = resolve_app_binary(get_binary_filename("mkvpropedit"))
 
         self.msg_queue = queue.Queue()
         self.procesando = False
@@ -183,6 +188,7 @@ class VWSuite(
                 self.config_ini["Paths"] = {}
             self.config_ini["Paths"]["ffmpeg"] = self.ffmpeg_path
             self.config_ini["Paths"]["ffprobe"] = self.ffprobe_path
+            self.config_ini["Paths"]["mkvpropedit"] = self.mkvpropedit_path
             self.config_ini["Paths"]["output_dir"] = self.salida_var.get()
 
             if "Options" not in self.config_ini:
@@ -379,13 +385,10 @@ class VWSuite(
         menubar.add_cascade(label="Archivo", menu=archivo)
 
         config_menu = tk.Menu(menubar, tearoff=0)
-        config_menu.add_command(label="Cambiar ruta de FFmpeg...", command=self.change_ffmpeg_path)
-        config_menu.add_command(label="Cambiar ruta de FFProbe...", command=self.change_ffprobe_path)
+        config_menu.add_command(label="Rutas de herramientas...", command=self.show_ffmpeg_info)
         config_menu.add_command(label="Preset de codificacion...", command=self.change_preset)
         config_menu.add_separator()
         config_menu.add_command(label="Alternar tema claro / oscuro", command=self._toggle_theme)
-        config_menu.add_separator()
-        config_menu.add_command(label="Info de rutas FFmpeg/FFProbe", command=self.show_ffmpeg_info)
         menubar.add_cascade(label="Configuracion", menu=config_menu)
 
         ayuda = tk.Menu(menubar, tearoff=0)
@@ -1828,38 +1831,64 @@ class VWSuite(
         if carpeta:
             self.salida_var.set(carpeta)
 
-    def change_ffmpeg_path(self):
+    def change_ffmpeg_path(self, parent=None, notify=True):
         archivo = filedialog.askopenfilename(
             title="Seleccionar ffmpeg.exe",
             filetypes=[("FFmpeg", "ffmpeg.exe"), ("Todos", "*.*")],
             initialdir=os.path.dirname(self.ffmpeg_path) if (self.ffmpeg_path and os.path.exists(os.path.dirname(self.ffmpeg_path))) else TOOLS_DIR,
+            parent=parent,
         )
         if not archivo:
-            return
+            return False
 
         self.ffmpeg_path = archivo
-        ffprobe_same = os.path.join(os.path.dirname(archivo), "ffprobe.exe")
+        ffprobe_same = os.path.join(os.path.dirname(archivo), get_binary_filename("ffprobe"))
         if os.path.exists(ffprobe_same):
             self.ffprobe_path = ffprobe_same
-            self._show_themed_notice("Rutas actualizadas", f"FFmpeg y FFProbe actualizados:\n{archivo}")
-        else:
+            if notify:
+                self._show_themed_notice("Rutas actualizadas", f"FFmpeg y FFProbe actualizados:\n{archivo}", parent=parent)
+        elif notify:
             self._show_themed_notice(
                 "FFmpeg actualizado",
                 f"FFmpeg actualizado:\n{archivo}\n\nSelecciona FFProbe manualmente si hace falta.",
+                parent=parent,
             )
         self._update_config()
         self._start_gpu_detection()
+        return True
 
-    def change_ffprobe_path(self):
+    def change_ffprobe_path(self, parent=None, notify=True):
         archivo = filedialog.askopenfilename(
             title="Seleccionar ffprobe.exe",
             filetypes=[("FFProbe", "ffprobe.exe"), ("Todos", "*.*")],
             initialdir=os.path.dirname(self.ffprobe_path) if (self.ffprobe_path and os.path.exists(os.path.dirname(self.ffprobe_path))) else TOOLS_DIR,
+            parent=parent,
         )
         if archivo:
             self.ffprobe_path = archivo
             self._update_config()
-            self._show_themed_notice("FFProbe actualizado", f"FFProbe actualizado:\n{archivo}")
+            if notify:
+                self._show_themed_notice("FFProbe actualizado", f"FFProbe actualizado:\n{archivo}", parent=parent)
+            return True
+        return False
+
+    def change_mkvpropedit_path(self, parent=None, notify=True):
+        mkv_name = get_binary_filename("mkvpropedit")
+        archivo = filedialog.askopenfilename(
+            title=f"Seleccionar {mkv_name}",
+            filetypes=[("mkvpropedit", mkv_name), ("Todos", "*.*")],
+            initialdir=os.path.dirname(self.mkvpropedit_path)
+            if (self.mkvpropedit_path and os.path.exists(os.path.dirname(self.mkvpropedit_path)))
+            else TOOLS_DIR,
+            parent=parent,
+        )
+        if archivo:
+            self.mkvpropedit_path = archivo
+            self._update_config()
+            if notify:
+                self._show_themed_notice("mkvpropedit actualizado", f"mkvpropedit actualizado:\n{archivo}", parent=parent)
+            return True
+        return False
 
     def _show_themed_dialog(self, title, message, kind="info", parent=None, buttons=None, default_value=None):
         """Show a studio-themed modal dialog with configurable buttons and return the chosen value."""
@@ -2055,7 +2084,7 @@ class VWSuite(
         hdr_txt.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Label(
             hdr_txt,
-            text="Rutas configuradas",
+            text="Rutas de herramientas",
             font=("Segoe UI", 10, "bold"),
             bg=t["bg_surface"],
             fg=t["fg_primary"],
@@ -2063,7 +2092,7 @@ class VWSuite(
         ).pack(fill=tk.X)
         tk.Label(
             hdr_txt,
-            text="Ubicaciones activas de binarios y configuración",
+            text="Consulta o cambia las ubicaciones de binarios y configuración",
             font=("Segoe UI", 8),
             bg=t["bg_surface"],
             fg=t["fg_muted"],
@@ -2088,16 +2117,49 @@ class VWSuite(
         )
         card.pack(fill=tk.BOTH, expand=True)
 
-        rows = [
-            ("FFmpeg", self.ffmpeg_path, os.path.exists(self.ffmpeg_path) if self.ffmpeg_path else False),
-            ("FFProbe", self.ffprobe_path, os.path.exists(self.ffprobe_path) if self.ffprobe_path else False),
-            ("Configuración VW", CONFIG_DIR, os.path.isdir(CONFIG_DIR)),
-            ("Carpeta Tools", TOOLS_DIR, os.path.isdir(TOOLS_DIR)),
-        ]
+        row_widgets = {}
 
-        for idx, (label, path_val, exists) in enumerate(rows):
+        def _get_rows():
+            return [
+                (
+                    "ffmpeg",
+                    "FFmpeg",
+                    self.ffmpeg_path,
+                    os.path.isfile(self.ffmpeg_path) if self.ffmpeg_path else False,
+                    lambda: self.change_ffmpeg_path(parent=dlg, notify=False),
+                ),
+                (
+                    "ffprobe",
+                    "FFProbe",
+                    self.ffprobe_path,
+                    os.path.isfile(self.ffprobe_path) if self.ffprobe_path else False,
+                    lambda: self.change_ffprobe_path(parent=dlg, notify=False),
+                ),
+                (
+                    "mkvpropedit",
+                    "mkvpropedit (opcional)",
+                    self.mkvpropedit_path,
+                    os.path.isfile(self.mkvpropedit_path) if self.mkvpropedit_path else False,
+                    lambda: self.change_mkvpropedit_path(parent=dlg, notify=False),
+                ),
+                ("config", "Configuración VW", CONFIG_DIR, os.path.isdir(CONFIG_DIR), None),
+                ("tools", "Carpeta Tools", TOOLS_DIR, os.path.isdir(TOOLS_DIR), None),
+            ]
+
+        def _refresh_rows():
+            for key, _label, path_val, exists, _action in _get_rows():
+                badge, path_lbl = row_widgets[key]
+                badge.config(
+                    text="Disponible" if exists else "No encontrado",
+                    bg=t["success_bg"] if exists else t["danger_bg"],
+                    fg=t["success"] if exists else t["danger"],
+                )
+                path_lbl.config(text=path_val or "(sin definir)")
+
+        initial_rows = _get_rows()
+        for idx, (key, label, path_val, exists, action) in enumerate(initial_rows):
             row = tk.Frame(card, bg=t["bg_surface"])
-            row.pack(fill=tk.X, pady=(0, 8 if idx < len(rows) - 1 else 0))
+            row.pack(fill=tk.X, pady=(0, 8 if idx < len(initial_rows) - 1 else 0))
 
             top = tk.Frame(row, bg=t["bg_surface"])
             top.pack(fill=tk.X, pady=(0, 3))
@@ -2108,7 +2170,18 @@ class VWSuite(
                 bg=t["bg_surface"],
                 fg=t["fg_primary"],
             ).pack(side=tk.LEFT)
-            tk.Label(
+            if action is not None:
+                tk.Button(
+                    top,
+                    text="Cambiar...",
+                    command=lambda fn=action: _refresh_rows() if fn() else None,
+                    bg=t["btn_secondary_bg"],
+                    fg=t["btn_secondary_fg"],
+                    font=("Segoe UI", 8),
+                    padx=8,
+                    pady=0,
+                ).pack(side=tk.RIGHT, padx=(6, 0))
+            badge = tk.Label(
                 top,
                 text="Disponible" if exists else "No encontrado",
                 font=("Segoe UI", 8, "bold"),
@@ -2116,9 +2189,10 @@ class VWSuite(
                 fg=t["success"] if exists else t["danger"],
                 padx=7,
                 pady=1,
-            ).pack(side=tk.RIGHT)
+            )
+            badge.pack(side=tk.RIGHT)
 
-            tk.Label(
+            path_lbl = tk.Label(
                 row,
                 text=path_val or "(sin definir)",
                 font=("Consolas", 8),
@@ -2129,10 +2203,12 @@ class VWSuite(
                 pady=5,
                 wraplength=520,
                 justify=tk.LEFT,
-            ).pack(fill=tk.X)
+            )
+            path_lbl.pack(fill=tk.X)
+            row_widgets[key] = (badge, path_lbl)
 
         def _copy_paths():
-            summary = "\n".join(f"{lbl}: {val}" for lbl, val, _ in rows)
+            summary = "\n".join(f"{lbl}: {val}" for _k, lbl, val, _e, _a in _get_rows())
             dlg.clipboard_clear()
             dlg.clipboard_append(summary)
             btn_copy.config(text="Copiado")
@@ -2157,8 +2233,8 @@ class VWSuite(
         ).pack(side=tk.RIGHT)
 
         dlg.update_idletasks()
-        w = max(600, dlg.winfo_reqwidth())
-        h = max(440, dlg.winfo_reqheight())
+        w = max(620, dlg.winfo_reqwidth())
+        h = max(500, dlg.winfo_reqheight())
         center_window(dlg, w, h, self.root)
 
     def exit_application(self):

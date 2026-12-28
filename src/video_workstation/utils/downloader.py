@@ -15,6 +15,7 @@ import zipfile
 from video_workstation.utils.binaries import get_binary_filename
 
 MKVTOOLNIX_LATEST_XML_URL = "https://mkvtoolnix.download/latest-release.xml"
+SEVEN_ZIP_STANDALONE_URL = "https://www.7-zip.org/a/7zr.exe"
 
 
 def get_ffmpeg_download_sources():
@@ -117,36 +118,28 @@ def _find_system_7z():
 
 
 def _extract_binaries_from_7z(archive_path, targets, dest_dir):
-    """Extract target binary filenames from a .7z archive into dest_dir (flat)."""
-    try:
-        import py7zr
+    """Extract target binary filenames from a .7z archive into dest_dir (flat).
 
-        with tempfile.TemporaryDirectory() as extract_tmp:
-            with py7zr.SevenZipFile(archive_path, mode="r") as sz:
-                matching = [name for name in sz.getnames() if os.path.basename(name) in targets]
-                if not matching:
-                    raise FileNotFoundError(
-                        f"No se encontraron {', '.join(sorted(targets))} dentro del archivo .7z."
-                    )
-                sz.extract(path=extract_tmp, targets=matching)
-                for member_name in matching:
-                    src_path = os.path.join(extract_tmp, member_name)
-                    if os.path.isfile(src_path):
-                        out_path = os.path.join(dest_dir, os.path.basename(member_name))
-                        shutil.move(src_path, out_path)
-                        if sys.platform != "win32":
-                            os.chmod(out_path, os.stat(out_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        return
-    except ImportError:
-        pass
-
+    Uses an installed 7-Zip binary when available; on Windows falls back to
+    downloading the official standalone 7zr.exe (~600 KB), which supports
+    BCJ2-compressed .7z archives such as MKVToolNix releases.
+    """
     seven_zip = _find_system_7z()
-    if not seven_zip:
-        raise RuntimeError(
-            "Se requiere el paquete 'py7zr' (pip install py7zr) o tener 7-Zip instalado para extraer MKVToolNix."
-        )
+    if seven_zip:
+        _run_7z_extract(seven_zip, archive_path, targets, dest_dir)
+        return
 
-    cmd = [seven_zip, "e", archive_path, f"-o{dest_dir}", "-y", "-r", *sorted(targets)]
+    if sys.platform != "win32":
+        raise RuntimeError("Se requiere tener 7-Zip ('7z' o '7za') instalado para extraer MKVToolNix.")
+
+    with tempfile.TemporaryDirectory() as tmp_7z_dir:
+        standalone_7zr = os.path.join(tmp_7z_dir, "7zr.exe")
+        _download_file(SEVEN_ZIP_STANDALONE_URL, standalone_7zr)
+        _run_7z_extract(standalone_7zr, archive_path, targets, dest_dir)
+
+
+def _run_7z_extract(seven_zip_bin, archive_path, targets, dest_dir):
+    cmd = [seven_zip_bin, "e", archive_path, f"-o{dest_dir}", "-y", "-r", *sorted(targets)]
     kwargs = {"capture_output": True, "text": True}
     if os.name == "nt":
         si = subprocess.STARTUPINFO()
@@ -154,7 +147,8 @@ def _extract_binaries_from_7z(archive_path, targets, dest_dir):
         kwargs["startupinfo"] = si
     res = subprocess.run(cmd, **kwargs)
     if res.returncode != 0:
-        raise RuntimeError(f"Error al extraer .7z con 7-Zip (código {res.returncode}): {res.stderr.strip()}")
+        detail = (res.stderr or res.stdout or "").strip()
+        raise RuntimeError(f"Error al extraer .7z con 7-Zip (código {res.returncode}): {detail}")
 
 
 def download_mkvpropedit_tool(dest_dir, status_cb=None, progress_cb=None):
