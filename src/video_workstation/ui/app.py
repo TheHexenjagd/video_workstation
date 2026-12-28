@@ -2228,22 +2228,6 @@ class VWSuite(
             path_lbl.pack(fill=tk.X)
             row_widgets[key] = (badge, path_lbl)
 
-        def _copy_paths():
-            summary = "\n".join(f"{lbl}: {val}" for _k, lbl, val, _e, _a in _get_rows())
-            dlg.clipboard_clear()
-            dlg.clipboard_append(summary)
-            btn_copy.config(text="Copiado")
-            dlg.after(1500, lambda: btn_copy.config(text="Copiar rutas") if dlg.winfo_exists() else None)
-
-        btn_copy = tk.Button(
-            btm,
-            text="Copiar rutas",
-            command=_copy_paths,
-            bg=t["btn_secondary_bg"],
-            fg=t["btn_secondary_fg"],
-            width=14,
-        )
-        btn_copy.pack(side=tk.LEFT)
         tk.Button(
             btm,
             text="Cerrar",
