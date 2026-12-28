@@ -2137,7 +2137,7 @@ class VWSuite(
                 ),
                 (
                     "mkvpropedit",
-                    "mkvpropedit (opcional)",
+                    "mkvpropedit",
                     self.mkvpropedit_path,
                     os.path.isfile(self.mkvpropedit_path) if self.mkvpropedit_path else False,
                     lambda: self.change_mkvpropedit_path(parent=dlg, notify=False),

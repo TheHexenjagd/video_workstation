@@ -295,7 +295,7 @@ class MediaProcessorMixin:
             manual_targets = f"'{ffmpeg_bin}', '{ffprobe_bin}'" + (f" y '{mkvpropedit_bin}'" if missing_mkvpropedit else "")
             manual_btn_txt = "Lo haré manualmente"
         else:
-            hdr_title = "mkvpropedit no encontrado (opcional)"
+            hdr_title = "mkvpropedit no encontrado"
             hdr_sub = "Permite limpiar metadatos en archivos .mkv al instante sin reescribir el video."
             intro_txt = "FFmpeg y FFprobe ya están instalados. Puedes descargar mkvpropedit automáticamente ahora o continuar usando FFmpeg como respaldo."
             manual_targets = f"'{mkvpropedit_bin}'"
@@ -451,7 +451,7 @@ class MediaProcessorMixin:
                         elif missing_ffmpeg and mkv_err:
                             msg = (
                                 f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}\n\n"
-                                f"Nota: no se pudo descargar mkvpropedit (opcional para limpieza instantánea en MKV):\n{mkv_err}"
+                                f"Nota: no se pudo descargar mkvpropedit:\n{mkv_err}"
                             )
                         elif missing_ffmpeg:
                             msg = f"FFmpeg y FFprobe instalados correctamente en:\n{TOOLS_DIR}"
