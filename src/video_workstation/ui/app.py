@@ -2156,6 +2156,15 @@ class VWSuite(
                     badge.pack(side=tk.RIGHT)
                 path_lbl.config(text=path_val or "(sin definir)")
 
+        def _copy_single(row_key, btn):
+            val = next((pv for k, _l, pv, _e, _a in _get_rows() if k == row_key), "")
+            if not val:
+                return
+            dlg.clipboard_clear()
+            dlg.clipboard_append(val)
+            btn.config(text="Copiado")
+            dlg.after(1500, lambda: btn.config(text="Copiar") if dlg.winfo_exists() else None)
+
         initial_rows = _get_rows()
         for idx, (key, label, path_val, exists, action) in enumerate(initial_rows):
             row = tk.Frame(card, bg=t["bg_surface"])
@@ -2181,6 +2190,17 @@ class VWSuite(
                     padx=8,
                     pady=0,
                 ).pack(side=tk.RIGHT, padx=(6, 0))
+            btn_copy_item = tk.Button(
+                top,
+                text="Copiar",
+                bg=t["btn_secondary_bg"],
+                fg=t["btn_secondary_fg"],
+                font=("Segoe UI", 8),
+                padx=8,
+                pady=0,
+            )
+            btn_copy_item.config(command=lambda k=key, b=btn_copy_item: _copy_single(k, b))
+            btn_copy_item.pack(side=tk.RIGHT, padx=(6, 0))
             badge = tk.Label(
                 top,
                 text="No encontrado",
