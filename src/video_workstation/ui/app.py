@@ -2149,11 +2149,11 @@ class VWSuite(
         def _refresh_rows():
             for key, _label, path_val, exists, _action in _get_rows():
                 badge, path_lbl = row_widgets[key]
-                badge.config(
-                    text="Disponible" if exists else "No encontrado",
-                    bg=t["success_bg"] if exists else t["danger_bg"],
-                    fg=t["success"] if exists else t["danger"],
-                )
+                if exists:
+                    badge.pack_forget()
+                else:
+                    badge.config(text="No encontrado", bg=t["danger_bg"], fg=t["danger"])
+                    badge.pack(side=tk.RIGHT)
                 path_lbl.config(text=path_val or "(sin definir)")
 
         initial_rows = _get_rows()
@@ -2183,14 +2183,15 @@ class VWSuite(
                 ).pack(side=tk.RIGHT, padx=(6, 0))
             badge = tk.Label(
                 top,
-                text="Disponible" if exists else "No encontrado",
+                text="No encontrado",
                 font=("Segoe UI", 8, "bold"),
-                bg=t["success_bg"] if exists else t["danger_bg"],
-                fg=t["success"] if exists else t["danger"],
+                bg=t["danger_bg"],
+                fg=t["danger"],
                 padx=7,
                 pady=1,
             )
-            badge.pack(side=tk.RIGHT)
+            if not exists:
+                badge.pack(side=tk.RIGHT)
 
             path_lbl = tk.Label(
                 row,
